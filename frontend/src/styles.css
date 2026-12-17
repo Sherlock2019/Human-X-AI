@@ -13,8 +13,8 @@ button, select, textarea { font: inherit; }
 .brand { display: flex; gap: 10px; align-items: center; }
 .logo { color: var(--teal-l); font-size: 26px; }
 .brand-title { font-weight: 650; } .brand-sub { font-size: 12px; color: #9fb1c2; }
-nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
-.tab { background: transparent; color: #cbd6e1; border: 0; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+nav { display: flex; gap: 2px; flex: 1; flex-wrap: wrap; }
+.tab { background: transparent; color: #cbd6e1; border: 0; padding: 8px 10px; white-space: nowrap; font-size: 14px; border-radius: 8px; cursor: pointer; }
 .tab.on, .tab:hover { background: #1e3142; color: #fff; }
 .dot { background: var(--amber); color: #fff; border-radius: 10px; padding: 0 6px; font-size: 11px; margin-left: 6px; }
 .engine { font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #1e3142; }
