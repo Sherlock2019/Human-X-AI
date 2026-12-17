@@ -123,6 +123,7 @@ select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); b
 .primary { width: 100%; margin-top: 12px; padding: 11px; border: 0; border-radius: 10px; background: #111; color: #fff; font-weight: 600; cursor: pointer; }
 .primary:disabled { background: #9aa5b1; cursor: not-allowed; }
 .row .primary, .jd .primary { width: auto; margin-top: 0; padding: 9px 16px; background: var(--teal); }
+.row .primary:disabled, .jd .primary:disabled { background: #9aa5b1; }
 .ghost { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
 .ghost:hover { border-color: var(--teal); }
 .ok-btn { padding: 7px 12px; border-radius: 8px; border: 0; background: var(--teal); color: #fff; cursor: pointer; }
