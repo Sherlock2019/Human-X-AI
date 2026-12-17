@@ -96,7 +96,7 @@ export function AcmStage({ options, selected, onSelect, est, phase, executed }: 
     const ctx = canvas.getContext("2d")!;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const css = (n: string, f: string) => getComputedStyle(wrap).getPropertyValue(n).trim() || f;
-    const col = { bg: css("--bg-2", "#0f1626"), text: css("--text", "#e9edf3"), dim: "rgba(233,237,243,.55)", border: "rgba(255,255,255,.18)",
+    const col = { bg: css("--bg-2", "#0f1626"), text: css("--text", "#e9edf3"), dim: css("--text-faint", "rgba(233,237,243,.55)"), border: css("--glass-border-hi", "rgba(255,255,255,.18)"), soft: css("--soft", "rgba(255,255,255,.025)"), edge: css("--edge", "rgba(255,255,255,.16)"), agent: css("--accent-dim", "rgba(52,209,196,.14)"),
       accent: css("--accent", "#34d1c4"), pass: css("--pass", "#3fcf73"), warn: css("--review", "#f5b83d"), fail: css("--fail", "#ff6b6b"),
       unknown: css("--unknown", "#a8b0c2"), blue: css("--blue", "#6aa8ff") };
     const effColor = (e?: string) => (e === "benefit" ? col.pass : e === "warning" ? col.warn : e === "blocked" ? col.fail : e === "unknown" ? col.unknown : e === "action" ? col.accent : col.blue);
@@ -124,12 +124,12 @@ export function AcmStage({ options, selected, onSelect, est, phase, executed }: 
     const frame = (now: number) => {
       const t = reduced ? tl.end + 10 : (now - start) / 1000;
       ctx.clearRect(0, 0, W, H);
-      roundRect(6, 86, W - 12, H - 92, 14); ctx.fillStyle = "rgba(255,255,255,.025)"; ctx.fill(); ctx.strokeStyle = col.border; ctx.setLineDash([6, 5]); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
+      roundRect(6, 86, W - 12, H - 92, 14); ctx.fillStyle = col.soft; ctx.fill(); ctx.strokeStyle = col.border; ctx.setLineDash([6, 5]); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
       label("Fab 01 · Line 03 · ETCH-07 · simulated copy", 18, 100, col.dim, 10, "600", "left");
       for (const [a0, b0, dashed] of RELS) {
         const a = pos[a0], b = pos[b0];
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = dashed ? "rgba(168,176,194,.35)" : "rgba(255,255,255,.16)"; ctx.setLineDash(dashed ? [4, 5] : []); ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = dashed ? col.unknown : col.edge; ctx.setLineDash(dashed ? [4, 5] : []); ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
       }
       const arrived: Record<string, boolean> = {};
       for (const e of tl.events) {
@@ -163,7 +163,7 @@ export function AcmStage({ options, selected, onSelect, est, phase, executed }: 
         if (observed) label(executed.verdict === "MATCH" ? `✓ observed ${executed.actual.yield}%` : `✕ observed ${executed.actual.yield}%`, v.x, v.y + NODE_H / 2 + 11, executed.verdict === "MATCH" ? col.pass : col.fail, 10, "700");
       }
       const ag = pos[AGENT], bob = reduced ? 0 : Math.sin(now / 500) * 2;
-      ctx.beginPath(); ctx.arc(ag.x, ag.y + bob, 22, 0, Math.PI * 2); ctx.fillStyle = "rgba(52,209,196,.14)"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = col.accent; ctx.stroke();
+      ctx.beginPath(); ctx.arc(ag.x, ag.y + bob, 22, 0, Math.PI * 2); ctx.fillStyle = col.agent; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = col.accent; ctx.stroke();
       ctx.beginPath(); ctx.arc(ag.x, ag.y + bob, 6, 0, Math.PI * 2); ctx.fillStyle = col.text; ctx.fill();
       label("ACM agent", ag.x + 34, ag.y + bob - 6, col.accent, 11, "700", "left");
       const finished = t > tl.end;

@@ -54,7 +54,7 @@ A **digital engineer** with four parts:
 | **Dana digital engineer** | Root-cause reasoning from approved expert rules. A pure symbolic Dana program, so every conclusion cites its rule. | `backend/dana/digital_engineer.na` |
 | **ACM consequence engine** | Simulates every action over the shift on a copy of the estimated chamber state. It predicts yield, loss, downtime, risk and confidence, checks engineering constraints, recommends the cheapest safe action, binds human approval to one exact plan, executes it once, compares predicted with actual and learns. | `backend/app/acm.py` |
 
-Plus a **Control Center** (what a plant manager or CEO watches) and an **Evaluation** dashboard that
+Plus a **Simulation** page (what a plant manager or CEO watches) and an **Evaluation** dashboard that
 scores three approaches on the same reproducible incidents.
 
 **What it is not:** not a RAG chatbot, not connected to a real fab, not a trained model.
@@ -101,7 +101,7 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
 
 ### Workflow in the demo
 
-1. **Control Center** loads incident INC-DEMO: yield 82.5%, completeness 91%, the anomaly badge.
+1. **Simulation** (left sidebar, 7 steps with live status) gives the trained task to the Dana digital twin and loads incident INC-DEMO: yield 82.5%, completeness 91%, the anomaly badge.
 2. The Data Readiness Agent shows the gaps and the +3.7 °C disagreement between the probe and the controller.
 3. Dana diagnoses calibration drift and cites rules R-D1 and R-D2.
 4. ACM's **Consequence Assessment** (same layout as the ACM-V2 assessment page): goal and pre-check
@@ -112,7 +112,7 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
 5. You approve the recommended plan, then execute it once and see predicted vs actual, plus what was learned.
 6. Three live questions: *Why did yield drop? Can we trust the diagnosis? What if we continue?*
 7. **Knowledge Capture Studio**: fill in the sample interview, extract it, approve a few items, and watch
-   the Control Center change. For example, the new constraint "never continue when probe and controller
+   the Simulation change. For example, the new constraint "never continue when probe and controller
    disagree by more than 3 °C" adds a block.
 8. **Evaluation**: 60 seeded incidents, three approaches, scores computed against the ground truth.
 
@@ -228,9 +228,9 @@ Dana itself: `~/.cache/humanxai-dana/bin/dana --version` prints `Dana 0.6.0.3.po
 Dana docs also works in principle, but here pip spent more than 15 minutes resolving dependencies, so
 `./start.sh dana` uses `uv`.
 
-First things to try: click the three questions at the bottom of the Control Center. Then approve and
+First things to try: click the three questions at the bottom of the Simulation page. Then approve and
 execute the recommended action. Then open the Studio, fill in the sample interview, approve the 3 °C
-constraint and the recalibration consequence model, and reload the Control Center.
+constraint and the recalibration consequence model, and reload the Simulation page.
 
 Options: `HX_PORT=9400 ./start.sh` · `HX_HOST=0.0.0.0` exposes it (**no login**).
 

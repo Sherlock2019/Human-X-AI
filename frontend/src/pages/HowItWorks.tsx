@@ -30,7 +30,7 @@ const STEPS: [string, string, boolean][] = [
   ["Structure", "Dana-compatible knowledge: rules run in a .na program", true],
   ["Validate", "The expert approves or rejects each draft", true],
   ["Test", "Evaluation on reproducible incidents vs. the ground truth", true],
-  ["Deploy", "Digital domain expert in the Control Center", true],
+  ["Deploy", "Digital domain expert in the Simulation", true],
   ["Improve", "Outcome → calibration of the consequence models", true],
 ];
 

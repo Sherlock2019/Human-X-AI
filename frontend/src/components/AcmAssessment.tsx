@@ -1,7 +1,6 @@
 // The ACM section of the Control Center, laid out like ACM-V2's "Consequence Assessment" page
 // (frontend/src/pages/Assessment.tsx): goal & pre-check, ACM recommendation, predicted change across
 // connected objects (RelationshipGraph), live 2D view, side-by-side comparison (R31), plan cards, human review.
-import { useEffect, useState } from "react";
 import { money, pct, type Any } from "../api";
 import { AcmStage, OBJECTS, RELS, buildTimeline, type StagePhase } from "./AcmStage";
 
@@ -65,15 +64,13 @@ function Badge({ s, children }: { s: "pass" | "fail" | "review" | "unknown"; chi
 }
 const statusOf = (o: Any) => (o.status === "BLOCKED" ? <Badge s="fail">Blocked</Badge> : o.status === "NO MODEL" ? <Badge s="unknown">No model</Badge> : o.checks?.length ? <Badge s="review">Review</Badge> : <Badge s="pass">Pass</Badge>);
 
-export function AcmAssessment({ v, sel, setSel, approve, execute }: { v: Any; sel: string; setSel: (a: string) => void; approve: () => void; execute: () => void }) {
+export function AcmAssessment({ v, sel, setSel, ran, run, approve, execute }: { v: Any; sel: string; setSel: (a: string) => void; ran: boolean; run: () => void; approve: () => void; execute: () => void }) {
   const { acm, diagnosis: dg, readiness: rd, incident: inc } = v;
   const options: Any[] = acm.options;
   const pid = (a: string) => `P${options.findIndex((o) => o.action === a) + 1}`;
   const cont = options.find((o) => o.action === "continue");
   const rec = options.find((o) => o.recommended);
   const opt = options.find((o) => o.action === sel) ?? rec ?? options[0];
-  const [ran, setRan] = useState(false);
-  useEffect(() => { setRan(!!(v.approval || v.executed)); }, [inc.id]);  // a new incident starts un-simulated
   const phase: StagePhase = v.executed ? "executed" : v.approval ? "approved" : ran ? "predicted" : "idle";
   const tl = buildTimeline(opt, cont, acm.state_estimate);
   const notChosen = options.filter((o) => !o.recommended).map((o) =>
@@ -87,10 +84,10 @@ export function AcmAssessment({ v, sel, setSel, approve, execute }: { v: Any; se
   const statusBadge = v.executed ? <Badge s="pass">Executed · observed</Badge> : v.approval ? <Badge s="pass">Approved</Badge> : ran ? <Badge s="review">Awaiting review</Badge> : <Badge s="review">Ready to run</Badge>;
 
   return (
-    <section className="acm-ui" aria-label="ACM consequence assessment">
+    <section className="acm-ui" aria-label="ACM consequence assessment" id="sim-acm">
       <div className="page-head">
         <div>
-          <p className="hud-label accent">ACM · What could happen? · {inc.fab} · {inc.line} · {inc.tool}</p>
+          <p className="hud-label accent"><span className="acm-step">5</span> ACM simulates each action · What could happen? · {inc.fab} · {inc.line} · {inc.tool}</p>
           <h1 className="mt-s">Consequence Assessment</h1>
           <p className="lede">Each action Dana proposed is simulated on a copy of the estimated chamber state. Predictions are labelled measured, inferred or unknown; nothing real has changed.</p>
         </div>
@@ -116,10 +113,32 @@ export function AcmAssessment({ v, sel, setSel, approve, execute }: { v: Any; se
       {!ran ? (
         <section className="glass panel run-bar">
           <p className="small">Dana's diagnosis and its {options.length} proposed actions are ready. Run the simulation to compute ACM's predictions, then review.</p>
-          <button className="btn-run" onClick={() => setRan(true)}>▷ Run simulation</button>
+          <button className="btn-run" onClick={run}>▷ Run simulation</button>
         </section>
       ) : (
         <>
+          <section className="glass panel rise" aria-label="Output of each simulation">
+            <div className="panel-head"><h2 className="hud-label">Output of each simulation · next {v.economics.horizon_h} h shift</h2><span className="tiny faint">click a plan to inspect it below</span></div>
+            <div className="sim-outs">
+              {options.map((o) => {
+                const st = o.recommended ? "rec" : o.status === "BLOCKED" ? "blocked" : !o.predicted ? "unknown" : "ok";
+                return (
+                  <button key={o.action} className={`sim-out ${st} ${o.action === opt.action ? "on" : ""}`} onClick={() => setSel(o.action)}>
+                    <div className="row between"><b>{pid(o.action)}</b>{o.recommended ? <span className="ribbon">✓ Best</span> : o.status === "BLOCKED" ? <Badge s="fail">Blocked</Badge> : !o.predicted ? <Badge s="unknown">No model</Badge> : <Badge s="pass">Allowed</Badge>}</div>
+                    <div className="small strong mt-s">{o.label}</div>
+                    <div className="sim-y">{o.predicted ? `${o.predicted.yield}%` : "?"}<small> yield</small></div>
+                    <div className="tiny dim">{o.predicted ? `range ${o.yield_range[0]}–${o.yield_range[1]}%` : "cannot be predicted"}</div>
+                    <div className="sim-kv"><span>Loss</span><b>{o.predicted ? money(o.predicted.total_loss) : "—"}</b></div>
+                    <div className="sim-kv"><span>vs continue</span><b className={(o.savings_vs_continue ?? 0) > 0 ? "pos" : ""}>{o.predicted ? money(o.savings_vs_continue) : "—"}</b></div>
+                    <div className="sim-kv"><span>Downtime</span><b>{o.downtime_min} min</b></div>
+                    <div className="sim-kv"><span>Risk</span><b>{o.risk}</b></div>
+                    {o.status === "BLOCKED" && <div className="tiny" style={{ color: "var(--fail)" }}>⛔ {o.checks.filter((c: Any) => c.result === "BLOCKED").map((c: Any) => c.id).join(", ")}</div>}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           <section className="glass panel brackets rise" aria-label="ACM recommendation">
             <p className="hud-label accent">ACM recommendation</p>
             <p className="mt-s" style={{ fontSize: 16 }}>
@@ -188,14 +207,14 @@ export function AcmAssessment({ v, sel, setSel, approve, execute }: { v: Any; se
                   <div className="stack mt-s">{o.checks.length ? o.checks.map((c: Any) => <div key={c.id} className={`cons-item ${c.result === "BLOCKED" ? "bad" : "conditional"}`}>{c.result === "BLOCKED" ? "⛔" : "⚑"} {c.id}: {c.text} → <b>{c.result}</b></div>) : <div className="cons-item good">✓ All engineering constraints pass.</div>}</div>
                 </div>
                 <div className="row">
-                  <button className={o.recommended ? "btn-primary" : "btn"} onClick={() => { setSel(o.action); document.getElementById("acm-review")?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>Review this plan</button>
+                  <button className={o.recommended ? "btn-primary" : "btn"} onClick={() => { setSel(o.action); document.getElementById("sim-approve")?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>Review this plan</button>
                 </div>
               </article>
             ))}
           </div>
 
-          <section id="acm-review" className="glass panel brackets">
-            <div className="panel-head"><h2 className="hud-label">Human review · {pid(opt.action)} · {opt.label}</h2>{statusOf(opt)}</div>
+          <section id="sim-approve" className="glass panel brackets">
+            <div className="panel-head"><h2 className="hud-label"><span className="acm-step">6</span> Human approval · {pid(opt.action)} · {opt.label}</h2>{statusOf(opt)}</div>
             {!v.approval && !v.executed && (
               opt.status === "BLOCKED" ? <p className="warn">This plan breaks an engineering constraint and cannot be approved.</p>
                 : !opt.predicted ? <p className="warn">ACM cannot predict this plan (no consequence model), so it cannot be approved.</p>

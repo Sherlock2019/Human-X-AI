@@ -9,12 +9,35 @@ const QUESTIONS = [
   "What happens if we continue production instead of stopping for maintenance?",
 ];
 
-export default function Control({ onChange }: { onChange: () => void }) {
+export type SimStep = { id: string; label: string; state: "done" | "now" | "todo"; detail: string };
+
+// Tasks the digital twin was trained for: a demo case, or a random incident of one trained root cause.
+const TASK_NAME = "Restore yield on ETCH-07 at the lowest loss, without breaking a constraint";
+
+export default function Control({ onChange, onSteps }: { onChange: () => void; onSteps: (s: SimStep[]) => void }) {
   const [v, setV] = useState<Any>(null);
   const [sel, setSel] = useState<string>("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [answer, setAnswer] = useState<Any>(null);
+  const [ran, setRan] = useState(false);
+  const [trainer, setTrainer] = useState<Any>(null);
+  const [task, setTask] = useState("demo");
+  useEffect(() => { api("/studio/questions").then((q) => setTrainer(q.expert)).catch(() => {}); return () => onSteps([]); }, []);
+  useEffect(() => { if (v) setRan(!!(v.approval || v.executed)); }, [v?.incident.id]);
+  useEffect(() => {
+    if (!v) return;
+    const s = (id: string, label: string, done: boolean, now: boolean, detail: string): SimStep => ({ id, label, state: done ? "done" : now ? "now" : "todo", detail });
+    onSteps([
+      s("sim-task", "Task & trained knowledge", true, false, `Task ${v.incident.id}, knowledge ${v.kb_version}`),
+      s("sim-data", "Plant data & readiness", true, false, v.readiness.summary),
+      s("sim-diag", "Dana diagnoses", true, false, v.diagnosis.text),
+      s("sim-propose", "Dana proposes actions", true, false, `${v.acm.options.length} actions proposed`),
+      s("sim-acm", "ACM simulates each action", ran, !ran, ran ? "Predictions ready" : "Press Run simulation"),
+      s("sim-approve", "Human approval", !!v.approval || !!v.executed, ran && !v.approval, v.approval ? `Approved: ${v.approval.label}` : "Waiting for your decision"),
+      s("sim-outcome", "Execute once & learn", !!v.executed, !!v.approval && !v.executed, v.executed ? `${v.executed.verdict}` : "After approval"),
+    ]);
+  }, [v, ran]);
 
   const load = (p: Promise<Any>, label: string) => {
     setBusy(label); setErr("");
@@ -33,25 +56,33 @@ export default function Control({ onChange }: { onChange: () => void }) {
 
   return (
     <div className="grid">
-      <section className="card span2 head-card">
+      <section className="card span2 task-bar" id="sim-task">
         <div>
-          <h1>Dana Industrial Intelligence</h1>
-          <div className="muted">{inc.fab} · Production {inc.line} · Plasma etch {inc.tool} · Incident {inc.id}</div>
+          <div className="lbl">Step 1 · Task given to the Dana digital twin</div>
+          <h1 style={{ marginTop: 4 }}>{TASK_NAME}</h1>
+          <div className="task-meta">
+            <span>{inc.fab} · {inc.line} · plasma etch {inc.tool} · case <b>{inc.id}</b></span>
+            {trainer && <span>Trained by <b>{trainer.name}</b> ({trainer.role})</span>}
+            <span>Knowledge version <code>{v.kb_version}</code></span>
+            <span>Engine: {dg.engine === "dana" ? "Dana runtime · digital_engineer.na" : "Python mirror"}</span>
+          </div>
         </div>
-        <div className="row gap">
+        <div className="row gap wrap" style={{ justifyContent: "flex-end" }}>
           {inc.anomaly ? <span className="badge bad">⚠ Anomaly detected</span> : <span className="badge ok">✓ In control</span>}
-          <select value="" onChange={(e) => e.target.value === "demo" ? newInc({ demo: true }) : e.target.value && newInc({ cause: e.target.value === "random" ? null : e.target.value })}>
-            <option value="">Load incident…</option>
-            <option value="demo">Demo: Fab 01 Line 03 (calibration drift)</option>
-            <option value="random">Random incident</option>
-            {Object.entries(CAUSES).map(([k, l]) => <option key={k} value={k}>Random · {l}</option>)}
-          </select>
+          <label className="small muted">Case to run<br />
+            <select value={task} onChange={(e) => { setTask(e.target.value); e.target.value === "demo" ? newInc({ demo: true }) : newInc({ cause: e.target.value === "random" ? null : e.target.value }); }}>
+              <option value="demo">Demo: Fab 01 Line 03 (calibration drift)</option>
+              <option value="random">New random incident</option>
+              {Object.entries(CAUSES).map(([k, l]) => <option key={k} value={k}>New incident · {l}</option>)}
+            </select>
+          </label>
         </div>
       </section>
 
       {err && <div className="card span2 error">{err}</div>}
       {busy && <div className="card span2 busy">{busy}</div>}
 
+      <div className="span2 step-h" id="sim-data"><span className="step-n">2</span><h2>Plant data &amp; Data Readiness Agent</h2><span className="muted small">what the digital twin sees, and how far it can trust it</span></div>
       <section className="kpis span2">
         <Kpi label="Production yield" value={`${inc.yield_now}%`} sub={`Target: ${inc.target}%`} tone={inc.anomaly ? "bad" : "ok"} />
         <Kpi label="Data completeness" value={pct(rd.completeness)} sub={rd.conflicts.length ? `${rd.conflicts.length} source conflict(s)` : "Sources agree"} tone={rd.completeness < 0.95 ? "warn" : "ok"} />
@@ -87,9 +118,9 @@ export default function Control({ onChange }: { onChange: () => void }) {
         {rd.conflicts.map((c: Any, i: number) => <div key={i} className="note warn">⇄ {c.detail}</div>)}
       </section>
 
-      <section className="card span2">
+      <section className="card span2" id="sim-diag">
         <div className="row between">
-          <h2>Dana diagnosis</h2>
+          <div className="step-h"><span className="step-n">3</span><h2>Dana diagnoses the root cause</h2></div>
           <span className="muted small">Engine: {dg.engine === "dana" ? "Dana runtime · digital_engineer.na" : "Python mirror of digital_engineer.na"}</span>
         </div>
         <p className="lead">{dg.text}</p>
@@ -113,19 +144,28 @@ export default function Control({ onChange }: { onChange: () => void }) {
         </div>
       </section>
 
-      <section className="card span2 flow-card">
+      <section className="card span2" id="sim-propose">
+        <div className="step-h"><span className="step-n">4</span><h2>Dana proposes {acm.options.length} of {acm.n_library} actions from the expert library</h2></div>
+        <table className="t small" style={{ marginTop: 10 }}>
+          <thead><tr><th>Plan</th><th>Action</th><th>Why Dana proposed it</th><th>Downtime</th><th>Cost</th></tr></thead>
+          <tbody>{acm.options.map((o: Any, i: number) => <tr key={o.action}><td><b>P{i + 1}</b></td><td>{o.label}</td><td className="muted">{o.proposed_because}</td><td>{o.downtime_min} min</td><td>{money(o.cost_usd)}</td></tr>)}</tbody>
+        </table>
         <div className="flow small">
-          <span><b>① Dana proposes</b> {acm.options.length} of {acm.n_library} actions in the expert library</span>
-          <span>→ <b>② ACM predicts</b> the consequences of each over the next {v.economics.horizon_h} h shift (copy of the estimated chamber state, expert consequence models, engineering constraints)</span>
-          <span>→ <b>③ Decision optimization</b> selects: {acm.optimization}</span>
+          <span>Next: <b>ACM predicts</b> the consequences of each plan over the next {v.economics.horizon_h} h shift (on a copy of the estimated chamber state, with the expert's consequence models and engineering constraints)</span>
+          <span>→ <b>decision optimization</b> selects: {acm.optimization}</span>
         </div>
       </section>
 
-      <AcmAssessment v={v} sel={sel} setSel={setSel}
+      <AcmAssessment v={v} sel={sel} setSel={setSel} ran={ran} run={() => setRan(true)}
         approve={() => opt && load(api("/approve", { action: opt.action, plan_hash: opt.plan_hash }), "Recording approval…")}
         execute={() => load(api("/execute", {}), "Executing in simulation and measuring…")} />
 
-      {v.executed && <Outcome x={v.executed} />}
+      {v.executed ? <Outcome x={v.executed} /> : (
+        <section className="card span2" id="sim-outcome">
+          <div className="step-h"><span className="step-n">7</span><h2>Execute once &amp; learn</h2></div>
+          <p className="muted">{v.approval ? `Approved: ${v.approval.label}. Press "Execute once & observe" in step 6 to run it in the simulated fab and compare predicted with actual.` : "Waiting for an approved plan (step 6)."}</p>
+        </section>
+      )}
 
       <section className="card span2">
         <h2>Ask the digital engineer</h2>
@@ -174,8 +214,8 @@ function TempChart({ v }: { v: Any }) {
 
 function Outcome({ x }: { x: Any }) {
   return (
-    <section className="card span2 outcome">
-      <h2>Measured result: predicted vs. actual</h2>
+    <section className="card span2 outcome" id="sim-outcome">
+      <div className="step-h"><span className="step-n">7</span><h2>Executed once · measured result: predicted vs. actual</h2></div>
       <div className="row gap wrap">
         <span className={`badge ${x.verdict === "MATCH" ? "ok" : "bad"}`}>{x.verdict === "MATCH" ? "✓ MATCH" : "✕ MISMATCH"} (yield error {x.yield_error > 0 ? "+" : ""}{x.yield_error} pts)</span>
         <span className={`badge ${x.diagnosis_correct ? "ok" : "bad"}`}>True cause: {CAUSES[x.true_cause]} (severity {x.true_severity}) · diagnosis {x.diagnosis_correct ? "correct" : "wrong"}</span>

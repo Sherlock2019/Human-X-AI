@@ -88,7 +88,7 @@ export default function Studio({ onChange }: { onChange: () => void }) {
           ))}
           <div>
             <h3>Learned from outcomes</h3>
-            {Object.keys(k.learned ?? {}).length === 0 && <div className="muted small">Nothing yet: approve and execute an action in the Control Center.</div>}
+            {Object.keys(k.learned ?? {}).length === 0 && <div className="muted small">Nothing yet: approve and execute an action in the Simulation.</div>}
             {Object.entries(k.learned ?? {}).map(([a, r]: [string, Any]) => <div key={a} className="kb-item mono small">{a}: gain ×{r.factor} ({r.n} outcome(s))</div>)}
           </div>
         </div>
@@ -110,7 +110,7 @@ export function Incentives({ expert, k }: { expert: Any; k: Any }) {
     ["Engineering constraints approved", ok(k.constraints) > 0, `${ok(k.constraints)} constraint(s)`],
     ["Consequence models approved", ok(k.consequences) > 0, `${ok(k.consequences)} model(s)`],
     ["Evaluation criteria approved", ok(k.criteria) > 0, `${ok(k.criteria)} criterion(s)`],
-    ["Validated on a real outcome (predicted vs actual)", outcomes > 0, outcomes ? `${outcomes} outcome(s)` : "approve and execute an action in the Control Center"],
+    ["Validated on a real outcome (predicted vs actual)", outcomes > 0, outcomes ? `${outcomes} outcome(s)` : "approve and execute an action in the Simulation"],
   ];
   const done = milestones.filter((m) => m[1]).length, full = done === milestones.length;
   const yearly = salary * SHARE;
