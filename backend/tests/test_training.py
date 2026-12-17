@@ -38,10 +38,41 @@ def test_save_requires_passing_gates(store, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         training.save(store.approved(), store.job(), {"passed": False}, "v0")
     res = training.train(store.approved(), store.job())
+    with pytest.raises(PermissionError):  # gates pass, but no human review yet
+        training.save(store.approved(), store.job(), res, "v1")
+    res["review"] = {"decision": "approve", "reviewer": "expert", "run_id": training.run_id(res)}
     s = training.save(store.approved(), store.job(), res, "v1")
+    assert s["approved_by"] == "expert"
     golden = json.loads((tmp_path / "golden" / "golden_set.json").read_text())
     assert s["golden_cases"] == len(golden) == training.N_VAL
     assert all(g["approved_answer"]["action"] for g in golden)
+
+
+def test_human_review_steps_gate_the_save_and_the_policy(store, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import diagnosis, main
+    monkeypatch.setattr(main, "store", store)
+    monkeypatch.setattr(main, "LAST_TRAIN", tmp_path / "training_last.json")
+    monkeypatch.setattr(training, "DATA", tmp_path)
+    monkeypatch.setattr(training, "GOLDEN", tmp_path / "golden")
+    monkeypatch.setattr(diagnosis, "_dana_status", {"engine": "python-mirror", "detail": "tests"})
+    c = TestClient(main.app)
+    s = c.post("/api/training/run").json()
+    assert s["last"]["passed"] and s["last"]["review_pack"]["cases"]
+    assert c.post("/api/training/save").status_code == 409          # human review missing
+    c.post("/api/training/review", json={"decision": "reject", "comment": "check rf"})
+    assert c.post("/api/training/save").status_code == 409          # rejected run cannot be saved
+    c.post("/api/training/review", json={"decision": "approve", "reviewer": "M. Tran"})
+    saved = c.post("/api/training/save").json()["saved"]["settings"]
+    assert saved["approved_by"] == "M. Tran"
+    # RLHF: a change is only proposed; it goes live after a person approves it
+    store.kb["rlhf_pending"] = {"old": {"risk_weight": 300.0, "downtime_weight": 0.0},
+                                "new": {"risk_weight": 420.0, "downtime_weight": 0.0}}
+    store.save()
+    assert c.get("/api/training").json()["policy"]["risk_weight"] == 300.0
+    assert c.post("/api/rlhf/review", json={"decision": "approve"}).json()["policy"]["risk_weight"] == 420.0
+    assert c.post("/api/rlhf/review", json={"decision": "approve"}).status_code == 400  # nothing pending any more
 
 
 def test_rlhf_update_follows_the_preference_and_keeps_the_gates(store):

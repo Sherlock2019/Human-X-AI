@@ -269,15 +269,20 @@ def training_state():
     last = json.loads(LAST_TRAIN.read_text()) if LAST_TRAIN.exists() else None
     return {"last": last, "saved": training.saved(), "job": store.job(), "metrics": training.METRICS,
             "policy": store.approved().get("policy", training.DEFAULT_POLICY),
-            "preferences": store.kb.get("preferences", []), "rlhf": store.kb.get("rlhf_log", [])}
+            "preferences": store.kb.get("preferences", []), "rlhf": store.kb.get("rlhf_log", []),
+            "rlhf_pending": store.kb.get("rlhf_pending"), "expert": store.kb.get("expert")}
 
 
 @app.post("/api/training/run")
 def training_run():
     kb = store.approved()
     # always start from the expert's process model as written (not from an earlier trained one)
-    res = training.train(dict(kb, process_model=store.kb["process_model"]), store.job())
+    kb0 = dict(kb, process_model=store.kb["process_model"])
+    res = training.train(kb0, store.job())
     res["kb_version"] = acm.kb_version(kb)
+    res["run_id"] = training.run_id(res)
+    if res["passed"]:  # what the expert reviews before the model may be saved
+        res["review_pack"] = training.review_pack(kb0, res)
     LAST_TRAIN.parent.mkdir(parents=True, exist_ok=True)
     LAST_TRAIN.write_text(json.dumps(res))
     return training_state()
@@ -291,8 +296,52 @@ def training_save():
     if not res.get("passed"):
         raise HTTPException(409, "Every validation gate must pass before the model can be saved.")
     kb = store.approved()
-    settings = training.save(dict(kb, process_model=res["process_model"]), store.job(), res, acm.kb_version(kb))
+    try:
+        settings = training.save(dict(kb, process_model=res["process_model"]), store.job(), res, acm.kb_version(kb))
+    except PermissionError as e:
+        raise HTTPException(409, str(e)) from None
     store.kb["trained"] = {"process_model": res["process_model"], "saved_at": settings["saved_at"]}
+    store.save()
+    _cache.clear()
+    _eval_cache.clear()
+    return training_state()
+
+
+class Review(BaseModel):
+    decision: str  # approve | reject
+    reviewer: str = "M. Tran (expert)"
+    comment: str = ""
+
+
+@app.post("/api/training/review")
+def training_review(req: Review):
+    """Human review step between the validation gates and the save: the expert approves or rejects this run."""
+    if req.decision not in ("approve", "reject"):
+        raise HTTPException(400, "decision must be approve or reject")
+    if not LAST_TRAIN.exists():
+        raise HTTPException(400, "Run the training first.")
+    res = json.loads(LAST_TRAIN.read_text())
+    if not res.get("passed"):
+        raise HTTPException(409, "Only a run that passed every validation gate can be reviewed.")
+    res["review"] = {"decision": req.decision, "reviewer": req.reviewer[:80] or "expert", "comment": req.comment[:300],
+                     "at": time.strftime("%Y-%m-%d %H:%M:%S"), "run_id": training.run_id(res)}
+    LAST_TRAIN.write_text(json.dumps(res))
+    return training_state()
+
+
+@app.post("/api/rlhf/review")
+def rlhf_review(req: Review):
+    """Human review step after an RLHF update: the proposed policy goes live only when a person approves it."""
+    pend = store.kb.get("rlhf_pending")
+    if not pend:
+        raise HTTPException(400, "No policy change is waiting for review.")
+    if req.decision not in ("approve", "reject"):
+        raise HTTPException(400, "decision must be approve or reject")
+    if req.decision == "approve":
+        store.kb["policy"] = pend["new"]
+    store.kb.setdefault("rlhf_log", []).append({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "old": pend["old"], "new": pend["new"],
+                                                "decision": req.decision, "reviewer": req.reviewer[:80], "comment": req.comment[:300]})
+    store.kb["rlhf_pending"] = None
     store.save()
     _cache.clear()
     _eval_cache.clear()
@@ -326,11 +375,11 @@ def feedback(req: Feedback):
 def rlhf_update():
     kb = store.approved()
     res = training.rlhf_update(kb, store.job(), store.kb.get("preferences", []))
+    # a change that passes the gates is only PROPOSED: a person must approve it (POST /api/rlhf/review)
+    store.kb["rlhf_pending"] = ({k: res[k] for k in ("old", "new", "agree_before", "agree_after", "n_prefs", "gates", "reason")}
+                                | {"at": time.strftime("%Y-%m-%d %H:%M:%S")}) if res.get("changed") else None
     if res.get("changed"):
-        store.kb["policy"] = res["new"]
-    store.kb.setdefault("rlhf_log", []).append({"at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                                **{k: res.get(k) for k in ("old", "new", "accepted", "reason", "agree_before",
-                                                                           "agree_after", "n_prefs")}})
+        res["reason"] = "Proposed: all validation gates still pass. Waiting for human approval before it goes live."
     store.save()
     _cache.clear()
     _eval_cache.clear()

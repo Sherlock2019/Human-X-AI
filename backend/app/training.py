@@ -181,6 +181,33 @@ def train(kb: dict, job: dict, max_iter: int = MAX_ITER) -> dict:
             "val_seeds": [VAL_SEED0, VAL_SEED0 + N_VAL - 1], "seconds": round(time.time() - t0, 1), "metrics": METRICS}
 
 
+# ---- human review of a training run (between the gates and the save) ------------------------------
+FLAG_CHANGE = 0.25  # a learned parameter that moved more than 25 % from the expert's value is flagged
+
+
+def review_pack(kb: dict, result: dict, n_cases: int = 5) -> dict:
+    """What the expert reviews before the model may be saved: every parameter change (flagged when large)
+    and a spot-check of golden cases (true cause, approved answer, predicted vs actual)."""
+    first, last = result["iterations"][0]["params"], result["params"]
+    changes = []
+    for p, new in last.items():
+        old = first[p]
+        rel = abs(new - old) / abs(old) if old else (1.0 if abs(new) > 1e-3 else 0.0)
+        changes.append({"param": p, "expert": old, "trained": new, "change_pct": round(100 * rel, 1),
+                        "flag": rel > FLAG_CHANGE and abs(new - old) > 1e-3})
+    rows = _run(_cases(VAL_SEED0, N_VAL), _with(kb, last, kb.get("policy")))
+    step = max(1, len(rows) // n_cases)
+    cases = [{"incident": r["inc"]["id"], "true_cause": r["inc"]["truth"]["cause"], "diagnosed": r["dg"]["top"]["cause"],
+              "action": r["chosen"]["action"], "best_action": r["best"], "predicted_yield": r["chosen"]["predicted"]["yield"],
+              "actual_yield": r["truth"][r["chosen"]["action"]]["yield"], "optimal": r["optimal"]} for r in rows[::step][:n_cases]]
+    return {"changes": changes, "flagged": sum(c["flag"] for c in changes), "cases": cases}
+
+
+def run_id(result: dict) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(result["params"], sort_keys=True).encode()).hexdigest()[:12]
+
+
 # ---- golden data + model settings ------------------------------------------------------------------
 GOLDEN = DATA / "golden"
 
@@ -188,6 +215,9 @@ GOLDEN = DATA / "golden"
 def save(kb: dict, job: dict, result: dict, kb_version: str) -> dict:
     if not result.get("passed"):
         raise ValueError("Every validation gate must pass before saving.")
+    rv = result.get("review") or {}
+    if rv.get("decision") != "approve" or rv.get("run_id") != run_id(result):
+        raise PermissionError("An expert must review and approve this training run before it is saved.")
     GOLDEN.mkdir(parents=True, exist_ok=True)
     kbt = _with(kb, result["params"], kb.get("policy"))
     rows = _run(_cases(VAL_SEED0, N_VAL), kbt)
@@ -196,7 +226,8 @@ def save(kb: dict, job: dict, result: dict, kb_version: str) -> dict:
                                                              "predicted_yield": r["chosen"]["predicted"]["yield"]},
                "actual_yield": r["truth"][r["chosen"]["action"]]["yield"]} for r in rows]
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-    settings = {"saved_at": stamp, "knowledge_version": kb_version, "role": job.get("role"),
+    settings = {"saved_at": stamp, "knowledge_version": kb_version, "role": job.get("role"), "run_id": rv["run_id"],
+                "approved_by": rv.get("reviewer"), "approved_at": rv.get("at"), "review_comment": rv.get("comment", ""),
                 "process_model": result["process_model"], "train_mse": [it["train_mse"] for it in result["iterations"]],
                 "policy": kb.get("policy", DEFAULT_POLICY),
                 "validation_kpis": result["iterations"][-1]["validation"], "gates": result["iterations"][-1]["gates"],
@@ -205,7 +236,7 @@ def save(kb: dict, job: dict, result: dict, kb_version: str) -> dict:
     (DATA / "model_settings.json").write_text(json.dumps(settings, indent=1))
     hist = DATA / "model_history.json"
     h = json.loads(hist.read_text()) if hist.exists() else []
-    h.append({k: settings[k] for k in ("saved_at", "knowledge_version", "iterations", "golden_cases", "policy")})
+    h.append({k: settings[k] for k in ("saved_at", "knowledge_version", "iterations", "golden_cases", "policy", "approved_by")})
     hist.write_text(json.dumps(h, indent=1))
     return settings
 

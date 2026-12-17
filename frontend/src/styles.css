@@ -49,6 +49,9 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px; }
 .mse-bars div span { position: absolute; top: -17px; left: 0; right: 0; text-align: center; font-size: 10.5px; color: var(--muted); }
 .loop-flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
 .loop-flow b { background: #eef6f5; border: 1px solid #cfe7e3; padding: 4px 10px; border-radius: 999px; color: var(--teal); }
+.loop-flow b.human { background: #fff4e0; border-color: #f2c27a; color: #8a4b00; }
+.review-card { border-left: 4px solid #f2a93b; }
+.review-card input { padding: 6px 10px; border: 1px solid #d6dde4; border-radius: 8px; font: inherit; }
 /* Simulation: task bar + numbered step headers */
 .task-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 16px; align-items: center; border-left: 4px solid var(--teal); }
 .task-bar .lbl { font-size: 11px; font-weight: 700; color: var(--teal); text-transform: uppercase; letter-spacing: .06em; }

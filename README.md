@@ -131,12 +131,21 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
    loss vs best 101.6% > 101.5%). After 2 iterations the training error is 29% lower (6.04 → 4.29) and all
    gates pass (optimal 93.3%, loss vs best 101.2%), in about 4 s. The default targets were set just above the
    untrained baseline so the demo shows the loop working; edit them in the job description.
-4. **Golden data + model settings.** Saving is refused until every gate passes. It writes
+4. **👤 Human review of the trained model (step 5).** Passing gates is not enough. The expert sees every
+   process-model parameter, expert value → trained value, with changes over 25% flagged. They spot-check 5
+   validation cases (true cause vs diagnosis, the twin's action vs the best one, predicted vs actual yield),
+   then approve or reject, with their name and a comment. The approval is tied to that training run (a hash of
+   its parameters), so a new run needs a new review.
+5. **Golden data + model settings.** Saving is refused until every gate passes **and** the run is approved
+   (`approved_by`, `approved_at` and the comment go into the model settings). Saving writes
    `backend/data/golden/golden_set.json` (the validation cases with labels and the approved answers),
    `backend/data/model_settings.json` and `model_history.json`; the Simulation then predicts with the trained model.
-5. **RLHF-style learning.** On the Simulation page a reviewer says which plan they prefer ("P2 over P1, because…";
+6. **RLHF-style learning.** On the Simulation page a reviewer says which plan they prefer ("P2 over P1, because…";
    blocked plans are excluded). A Bradley–Terry update moves two policy weights (risk, downtime) in the
-   decision objective towards those preferences, and is kept only if every gate still passes. Honest scope: a
+   decision objective towards those preferences. It is only **proposed** if every gate still passes.
+7. **👤 Human approval of the policy change (step 8).** The proposal (old → new weights, agreement with the
+   preferences, gates) waits on the Train & validate page; it goes live only on *Approve & apply*. *Reject*
+   keeps the current policy, and both decisions are logged with the reviewer's name. Honest scope: a
    small preference model on two weights, not neural-network RLHF; if no weight setting can satisfy a
    preference (a plan that costs more *and* stops longer at the same risk), the policy is left unchanged and the
    page says so.
@@ -200,7 +209,7 @@ identical results.
 
 The ACM-V2 approach (simulate on a copy, check rules, approve one exact plan, execute once, compare)
 was re-implemented for a fab, with Dana as the reasoning layer. Python 3.12, FastAPI, React 18, Vite 5,
-pytest (20 tests). Built with Claude Code.
+pytest (21 tests). Built with Claude Code.
 
 ### Business scale-up plan *(draft)*
 
