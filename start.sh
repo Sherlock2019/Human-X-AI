@@ -69,7 +69,29 @@ dana() {
   "$DANA_VENV/bin/python" -c "import dana; print('Dana', dana.__version__, 'ready')"
 }
 
+STUDIO_PORT="${HX_STUDIO_PORT:-9360}"
+studio() {  # Aitomatic's own Dana Agent Studio, next to HumanXai (author/run Dana agents in the browser)
+  [ -x "$DANA_VENV/bin/dana" ] || dana
+  local pid; pid="$(pid_on "$STUDIO_PORT")"
+  [ -n "$pid" ] && { echo "Dana Studio already running: http://127.0.0.1:$STUDIO_PORT"; return 0; }
+  cd "$ROOT/backend/dana"
+  setsid nohup "$DANA_VENV/bin/dana" studio --host 127.0.0.1 --port "$STUDIO_PORT" < /dev/null > "$ROOT/logs/dana-studio.log" 2>&1 &
+  for _ in $(seq 1 90); do curl -s -m 2 -o /dev/null "http://127.0.0.1:$STUDIO_PORT/" && break; sleep 1; done
+  if curl -s -m 3 -o /dev/null "http://127.0.0.1:$STUDIO_PORT/"; then
+    echo "Dana Studio: http://127.0.0.1:$STUDIO_PORT   (log logs/dana-studio.log · stop: ./start.sh studio-stop)"
+    echo "  HumanXai's Dana program to open there: backend/dana/digital_engineer.na"
+  else echo "Dana Studio did not answer: see logs/dana-studio.log"; tail -15 "$ROOT/logs/dana-studio.log"; exit 1; fi
+}
+studio_stop() {
+  local pid; pid="$(pid_on "$STUDIO_PORT")"
+  [ -z "$pid" ] && { echo "Dana Studio not running"; return 0; }
+  [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$ROOT/backend/dana" ] || { echo "Port $STUDIO_PORT is another program: not stopping"; exit 1; }
+  kill "$pid"; echo "Dana Studio stopped (pid $pid)"
+}
+
 case "${1:-start}" in
+  studio) studio ;;
+  studio-stop) studio_stop ;;
   start) start ;;
   restart) start ;;
   stop) stop ;;

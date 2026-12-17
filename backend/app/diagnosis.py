@@ -142,4 +142,20 @@ def diagnose(readiness: dict, kb: dict, use_dana: bool = True, core: dict | None
             + (f"Caution: {', '.join(reasons)}. " if reasons else "")
             + ("Diagnosis requires independent validation." if needs_validation else "Diagnosis is consistent."))
     return {"engine": engine, "ranked": ranked, "top": top, "confidence": confidence, "fired": fired,
-            "unknown": unknown, "needs_validation": needs_validation, "cautions": reasons, "text": text}
+            "unknown": unknown, "needs_validation": needs_validation, "cautions": reasons, "text": text,
+            "proposed": propose_actions(ranked, kb)}
+
+
+def propose_actions(ranked: list[dict], kb: dict, min_p: float = 0.10) -> list[dict]:
+    """Dana proposes candidate actions: the expert's first-line action for every plausible cause
+    (p >= min_p), plus the generic options of the expert's library (not tied to one cause)."""
+    plausible = {r["cause"]: r["p"] for r in ranked if r["p"] >= min_p}
+    out = []
+    for a in kb["actions"]:
+        causes = [c for c in a.get("first_line_for", []) if c in plausible]
+        if causes:
+            out.append({"action": a["id"], "why": f"first-line action for {CAUSE_LABEL[causes[0]].lower()} "
+                                                  f"({plausible[causes[0]]:.0%})"})
+        elif not a.get("first_line_for"):
+            out.append({"action": a["id"], "why": "generic option from the expert's action library"})
+    return out

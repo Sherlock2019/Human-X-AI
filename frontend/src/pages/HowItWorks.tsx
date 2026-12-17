@@ -1,9 +1,16 @@
+const FIT = [
+  { t: "Human expert", s: "Teaches knowledge and decision-making", c: "human", f: "Knowledge Capture Studio: interview → drafts → expert approval" },
+  { t: "Dana", s: "Understands the problem and proposes actions", c: "blue", f: "digital_engineer.na (Dana runtime) → ranked causes · diagnosis.propose_actions" },
+  { t: "ACM", s: "Predicts the consequences of possible actions", c: "purple", f: "acm.predict: yield · loss · downtime · risk · confidence · constraints" },
+  { t: "Decision optimization", s: "Selects the action that best achieves the desired outcome", c: "teal", f: "acm.compare: min risk-penalised loss over safe, modelled actions → human approval" },
+];
+
 const LAYERS = [
   { t: "Industrial environment", s: "Equipment · Sensors · Production · Quality control", c: "plain", f: "Synthetic fab simulator (fab.py): ground truth, hidden from the agents" },
   { t: "Data Readiness Agent", s: "Missing data · Frozen sensors · Spikes · Conflicting sources", c: "orange", f: "readiness.py" },
-  { t: "Dana: domain-expert digital engineer", s: "Expert rules · Ontology · Root-cause analysis", c: "blue", f: "dana/digital_engineer.na run by the Dana runtime" },
-  { t: "ACM: Action-Consequence engine", s: "Simulate every action · Cost · Risk · Yield · Downtime · Confidence", c: "purple", f: "acm.py" },
-  { t: "Decision validation & human approval", s: "Engineering constraints · approval bound to one exact plan", c: "teal", f: "acm.check_constraints · plan hash · execute once" },
+  { t: "Dana: domain-expert digital engineer", s: "Expert rules · Ontology · Root cause · Proposes candidate actions", c: "blue", f: "dana/digital_engineer.na run by the Dana runtime" },
+  { t: "ACM: Action-Consequence engine", s: "Simulate each proposed action · Cost · Risk · Yield · Downtime · Confidence", c: "purple", f: "acm.py" },
+  { t: "Decision optimization, validation & human approval", s: "Cheapest safe action · engineering constraints · approval bound to one exact plan", c: "teal", f: "acm.compare · plan hash · execute once" },
   { t: "Measure actual results & learn", s: "Predicted vs. actual · evaluation criteria · calibration", c: "plain", f: "acm.observe · knowledge.learn" },
 ];
 
@@ -34,8 +41,19 @@ export default function HowItWorks() {
         <h1>How it works</h1>
         <p className="lead">Humans become the teachers of AI, not only its users. HumanXai captures how a senior engineer recognises a problem, reasons, decides and judges outcomes. Dana reasons with that knowledge; ACM predicts what each action will change before anyone acts.</p>
       </section>
+      <section className="card span2">
+        <h2>Where ACM fits</h2>
+        <div className="stack fit">
+          {FIT.map((l, i) => (
+            <div key={l.t}>
+              <div className={`layer ${l.c}`}><b>{l.t}</b><div className="muted small">{l.s}</div><div className="mono tiny">{l.f}</div></div>
+              {i < FIT.length - 1 && <div className="arrow">↓</div>}
+            </div>
+          ))}
+        </div>
+      </section>
       <section className="card">
-        <h2>Architecture</h2>
+        <h2>Full architecture</h2>
         <div className="stack">
           {LAYERS.map((l, i) => (
             <div key={l.t}>

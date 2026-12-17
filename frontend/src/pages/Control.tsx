@@ -113,7 +113,11 @@ export default function Control({ onChange }: { onChange: () => void }) {
 
       <section className="card span2">
         <h2>ACM: compare possible actions</h2>
-        <p className="muted small">Each action is simulated over the next {v.economics.horizon_h} h shift on a copy of the estimated chamber state, using the expert consequence models. Then it is checked against the engineering constraints.</p>
+        <div className="flow small">
+          <span><b>① Dana proposes</b> {acm.options.length} of {acm.n_library} actions in the expert library</span>
+          <span>→ <b>② ACM predicts</b> the consequences of each over the next {v.economics.horizon_h} h shift (copy of the estimated chamber state, expert consequence models, engineering constraints)</span>
+          <span>→ <b>③ Decision optimization</b> selects: {acm.optimization}</span>
+        </div>
         <div className="two">
           <div className="options">
             {acm.options.map((o: Any) => (
@@ -122,6 +126,7 @@ export default function Control({ onChange }: { onChange: () => void }) {
                 <div className="grow">
                   <div className="opt-title">{o.label} {o.recommended && <span className="badge ok">Recommended</span>} {o.status === "BLOCKED" && <span className="badge bad">Blocked</span>} {o.status === "NO MODEL" && <span className="badge grey">No model</span>}</div>
                   <div className="muted small">Risk: {o.risk} · Downtime: {o.downtime_min} min{o.predicted ? ` · Loss ${money(o.predicted.total_loss)}` : ""}</div>
+                  <div className="tiny proposed">Dana: {o.proposed_because}</div>
                 </div>
                 <div className="opt-y">{o.predicted ? `${o.predicted.yield}%` : "?"}<small>yield</small></div>
               </label>

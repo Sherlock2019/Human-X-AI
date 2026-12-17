@@ -132,8 +132,14 @@ def predict(action: dict, est: dict, features: dict, diagnosis: dict, kb: dict) 
 
 
 def compare(features: dict, diagnosis: dict, kb: dict) -> dict:
+    """ACM predicts the consequences of the actions Dana proposed; decision optimization then selects
+    the cheapest safe one (risk-penalised expected loss)."""
     est = estimate_state(features, diagnosis, kb)
-    options = [predict(a, est, features, diagnosis, kb) for a in kb["actions"]]
+    why = {p["action"]: p["why"] for p in diagnosis.get("proposed") or
+           [{"action": a["id"], "why": "action library"} for a in kb["actions"]]}
+    why.setdefault("continue", "baseline: do nothing")
+    options = [predict(a, est, features, diagnosis, kb) | {"proposed_because": why[a["id"]]}
+               for a in kb["actions"] if a["id"] in why]
     cont = next(o for o in options if o["action"] == "continue")
     for o in options:
         if o["predicted"]:
@@ -145,6 +151,9 @@ def compare(features: dict, diagnosis: dict, kb: dict) -> dict:
         o["recommended"] = best is not None and o["action"] == best["action"]
     options.sort(key=lambda o: (o["predicted"] is None, o["predicted"]["total_loss"] if o["predicted"] else 0))
     return {"state_estimate": est, "options": options, "recommended": best["action"] if best else None,
+            "n_library": len(kb["actions"]),
+            "optimization": "minimise predicted total loss + $300 per risk level, over actions that are not "
+                            "blocked and have a consequence model",
             "why": _why(best, cont, options) if best else "No safe action with a consequence model."}
 
 

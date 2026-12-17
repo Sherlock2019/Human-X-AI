@@ -70,7 +70,20 @@ scores three approaches on the same reproducible incidents.
 
 ## 4 · How
 
-### Architecture
+### Where ACM fits
+
+```
+Human expert            teaches knowledge and decision-making     → Knowledge Capture Studio (expert-approved)
+      ↓
+Dana                    understands the problem, proposes actions → digital_engineer.na: ranked causes;
+      ↓                                                             first-line action per plausible cause + generic options
+ACM                     predicts the consequences of each action  → yield · loss · downtime · risk · confidence · constraints
+      ↓
+Decision optimization   selects the action that best achieves     → min risk-penalised loss over safe, modelled actions
+                        the desired outcome                         → human approval of that exact plan
+```
+
+### Full architecture
 
 ```
 Synthetic fab (fab.py)        equipment · sensors · lots · wafer maps · HIDDEN ground truth
@@ -146,7 +159,7 @@ identical results.
 
 The ACM-V2 approach (simulate on a copy, check rules, approve one exact plan, execute once, compare)
 was re-implemented for a fab, with Dana as the reasoning layer. Python 3.12, FastAPI, React 18, Vite 5,
-pytest (15 tests). Built with Claude Code.
+pytest (16 tests). Built with Claude Code.
 
 ### Business scale-up plan *(draft)*
 
@@ -189,9 +202,15 @@ Requirements: Linux or WSL, Python 3.12, Node 18+, `curl`, `ss`; `uv` recommende
 git clone https://github.com/Sherlock2019/Human-X-AI.git && cd Human-X-AI
 ./start.sh            # installs, builds the UI, serves http://127.0.0.1:9350
 ./start.sh dana       # optional: install the Dana runtime (a few minutes), then ./start.sh restart
-./start.sh test       # 15 backend tests
+./start.sh test       # 16 backend tests
+./start.sh studio     # Aitomatic's own Dana Agent Studio on http://127.0.0.1:9360 (studio-stop to stop)
 ./start.sh stop
 ```
+
+Dana itself: `~/.cache/humanxai-dana/bin/dana --version` prints `Dana 0.6.0.3.post3`. Running
+`dana backend/dana/digital_engineer.na` executes the program. The plain `pip install dana` from the
+Dana docs also works in principle, but here pip spent more than 15 minutes resolving dependencies, so
+`./start.sh dana` uses `uv`.
 
 First things to try: click the three questions at the bottom of the Control Center. Then approve and
 execute the recommended action. Then open the Studio, fill in the sample interview, approve the 3 °C

@@ -57,6 +57,16 @@ def test_acm_recommends_safe_cheapest_action(demo):
     assert by["recalibrate_temp"]["savings_vs_continue"] > 10000
 
 
+def test_dana_proposes_acm_predicts_only_proposals(demo):
+    _, rd, kb, dg = demo
+    proposed = {p["action"] for p in dg["proposed"]}
+    assert "recalibrate_temp" in proposed and {"continue", "full_maintenance"} <= proposed
+    assert "recalibrate_mfc" not in proposed  # MFC fault is not plausible here (3 %)
+    cmp = acm.compare(rd["features"], dg, kb)
+    assert {o["action"] for o in cmp["options"]} == proposed
+    assert all(o["proposed_because"] for o in cmp["options"])
+
+
 def test_prediction_close_to_actual_on_demo(demo):
     inc, rd, kb, dg = demo
     cmp = acm.compare(rd["features"], dg, kb)
@@ -78,7 +88,9 @@ def test_studio_drafts_are_ignored_until_approved(store, demo):
     store.decide("actions", "run_a_seasoning_lot", "approve")
     cons = next(a["item"] for a in added if a["kind"] == "consequences")
     store.decide("consequences", cons["id"], "approve")
-    after = acm.compare(rd["features"], dg, store.approved())
+    kb2 = store.approved()
+    dg2 = diagnosis.diagnose(rd, kb2, use_dana=False)  # the app re-diagnoses when knowledge changes
+    after = acm.compare(rd["features"], dg2, kb2)
     by = {o["action"]: o for o in after["options"]}
     assert by["run_a_seasoning_lot"]["status"] == "NO MODEL" and not by["run_a_seasoning_lot"]["recommended"]
     old = next(o for o in before["options"] if o["action"] == "recalibrate_temp")["predicted"]["yield"]
