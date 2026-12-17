@@ -4,11 +4,13 @@ import Control from "./pages/Control";
 import Studio from "./pages/Studio";
 import Evaluation from "./pages/Evaluation";
 import HowItWorks from "./pages/HowItWorks";
+import IncentivesPage from "./pages/Incentives";
 
 const PAGES = [
   { id: "studio", label: "Knowledge Capture Studio" },
   { id: "control", label: "Control Center" },
   { id: "evaluation", label: "Evaluation" },
+  { id: "incentives", label: "Human Incentives" },
   { id: "how", label: "How it works" },
 ] as const;
 type PageId = (typeof PAGES)[number]["id"];
@@ -49,6 +51,7 @@ export default function App() {
         {page === "control" && <Control onChange={refreshStatus} />}
         {page === "studio" && <Studio onChange={refreshStatus} />}
         {page === "evaluation" && <Evaluation />}
+        {page === "incentives" && <IncentivesPage />}
         {page === "how" && <HowItWorks />}
       </main>
       <footer>

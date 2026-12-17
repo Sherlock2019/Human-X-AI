@@ -93,8 +93,6 @@ export default function Studio({ onChange }: { onChange: () => void }) {
           </div>
         </div>
       </section>
-
-      <Incentives expert={qs.expert} k={k} />
     </div>
   );
 }
@@ -102,7 +100,7 @@ export default function Studio({ onChange }: { onChange: () => void }) {
 // Human Incentives: the expert who trains a digital engineer earns 70 % of the current salary of the
 // equivalent human role, once that digital engineer reaches full operation. Salary is a placeholder.
 const SHARE = 0.7;
-function Incentives({ expert, k }: { expert: Any; k: Any }) {
+export function Incentives({ expert, k }: { expert: Any; k: Any }) {
   const [salary, setSalary] = useState<number>(() => Number(localStorage.getItem("hx_salary")) || 150000);
   useEffect(() => { localStorage.setItem("hx_salary", String(salary)); }, [salary]);
   const ok = (xs: Any[]) => xs.filter((x) => (x.status ?? "approved") === "approved").length;

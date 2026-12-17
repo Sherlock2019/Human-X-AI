@@ -120,7 +120,7 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
 
 The expert who creates and trains a digital engineer is paid for it: **70% of the current salary of the
 equivalent human role**, for the digital engineer they trained, once it reaches full operation. The
-Knowledge Capture Studio shows this section: the trainer, the equivalent role, an editable salary
+**Human Incentives** tab (top menu, after Evaluation) shows the trainer, the equivalent role, an editable salary
 (placeholder $150,000/year → $105,000/year, $8,750/month), and the training milestones that define
 "full operation" in this demo: approved rules, constraints, consequence models and evaluation criteria,
 plus at least one outcome validated as predicted vs actual. Until every milestone is reached, the
