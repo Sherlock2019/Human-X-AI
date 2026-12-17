@@ -33,6 +33,22 @@ button, select, textarea { font: inherit; }
 .engine.dana { color: var(--teal); } .engine.python-mirror { color: var(--amber); background: #fdf3dc; }
 @media (max-width: 900px) { .app { grid-template-columns: 1fr; } .sidebar { position: static; height: auto; } }
 main { max-width: 1280px; margin: 0 auto; padding: 20px; }
+/* Job description form */
+.jd input, .jd select, .jd textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: inherit; }
+.jd label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.jd td input:not([type="number"]) { min-width: 210px; }
+.jd-grid { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; margin-top: 10px; }
+.jd-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.jd-lists textarea { font-size: 13px; font-weight: 400; color: var(--text); resize: vertical; }
+/* Train & validate */
+.gate { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.gate.pass { background: #dcf5f1; color: var(--teal); } .gate.fail { background: #fde8e8; color: #b42318; }
+.t td.pass { color: var(--teal); font-weight: 600; } .t td.fail { color: #b42318; font-weight: 600; }
+.mse-bars { display: flex; align-items: flex-end; gap: 6px; height: 90px; margin: 8px 0; }
+.mse-bars div { flex: 1; background: var(--teal-l); border-radius: 4px 4px 0 0; position: relative; min-width: 18px; }
+.mse-bars div span { position: absolute; top: -17px; left: 0; right: 0; text-align: center; font-size: 10.5px; color: var(--muted); }
+.loop-flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.loop-flow b { background: #eef6f5; border: 1px solid #cfe7e3; padding: 4px 10px; border-radius: 999px; color: var(--teal); }
 /* Simulation: task bar + numbered step headers */
 .task-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 16px; align-items: center; border-left: 4px solid var(--teal); }
 .task-bar .lbl { font-size: 11px; font-weight: 700; color: var(--teal); text-transform: uppercase; letter-spacing: .06em; }
@@ -106,6 +122,7 @@ select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); b
 .big { font-size: 26px; font-weight: 700; }
 .primary { width: 100%; margin-top: 12px; padding: 11px; border: 0; border-radius: 10px; background: #111; color: #fff; font-weight: 600; cursor: pointer; }
 .primary:disabled { background: #9aa5b1; cursor: not-allowed; }
+.row .primary, .jd .primary { width: auto; margin-top: 0; padding: 9px 16px; background: var(--teal); }
 .ghost { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
 .ghost:hover { border-color: var(--teal); }
 .ok-btn { padding: 7px 12px; border-radius: 8px; border: 0; background: var(--teal); color: #fff; cursor: pointer; }

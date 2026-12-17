@@ -6,10 +6,11 @@ import Evaluation from "./pages/Evaluation";
 import HowItWorks from "./pages/HowItWorks";
 import IncentivesPage from "./pages/Incentives";
 import Architecture from "./pages/Architecture";
+import Training from "./pages/Training";
 
 // SPARC-style left sidebar: groups of pages; the Simulation entry lists its steps with live status.
 const GROUPS = [
-  { group: "Train", pages: [{ id: "studio", label: "Knowledge Capture Studio", ico: "✎" }] },
+  { group: "Train", pages: [{ id: "studio", label: "Create your digital twin expert", ico: "✎" }, { id: "training", label: "Train & validate", ico: "↻" }] },
   { group: "Run a task", pages: [{ id: "simulation", label: "Simulation", ico: "▶" }] },
   { group: "Results", pages: [{ id: "evaluation", label: "Evaluation", ico: "▦" }, { id: "incentives", label: "Human Incentives", ico: "$" }] },
   { group: "Workflow Architecture", pages: [{ id: "architecture", label: "Architecture", ico: "⌘" }, { id: "how", label: "How it works", ico: "?" }] },
@@ -17,7 +18,8 @@ const GROUPS = [
 type PageId = (typeof GROUPS)[number]["pages"][number]["id"];
 const ALL = GROUPS.flatMap((g) => g.pages as readonly { id: PageId; label: string }[]);
 const SUB: Record<PageId, string> = {
-  studio: "An expert trains the digital engineer: interview → structured knowledge → expert approval",
+  studio: "Job description → expert interview → structured knowledge → expert approval",
+  training: "Supervised learning with a validation gate per workflow step → golden data & model settings → RLHF",
   simulation: "Give a trained task to the Dana digital twin: Dana diagnoses and proposes, ACM simulates each action, you approve",
   evaluation: "60 seeded incidents, three approaches, scored against a hidden ground truth",
   incentives: "The expert who trains a digital engineer is paid for it",
@@ -72,6 +74,7 @@ export default function App() {
         <main>
           {page === "simulation" && <Control onChange={refreshStatus} onSteps={setSteps} />}
           {page === "studio" && <Studio onChange={refreshStatus} />}
+          {page === "training" && <Training onChange={refreshStatus} />}
           {page === "evaluation" && <Evaluation />}
           {page === "incentives" && <IncentivesPage />}
           {page === "architecture" && <Architecture />}

@@ -49,7 +49,8 @@ A **digital engineer** with four parts:
 
 | Part | What it does | Where |
 |---|---|---|
-| **Knowledge Capture Studio** | Interviews the expert with 6 questions and turns the answers into diagnostic rules, causal relationships, actions, safety constraints, consequence models and evaluation criteria. **The expert approves each item before Dana may use it.** | `backend/app/knowledge.py`, UI *Knowledge Capture Studio* |
+| **Create your digital twin expert** (was Knowledge Capture Studio) | A job description first (role, tasks, workflow, results, tools, success, failure, a KPI per workflow step), then an interview with 6 questions and turns the answers into diagnostic rules, causal relationships, actions, safety constraints, consequence models and evaluation criteria. **The expert approves each item before Dana may use it.** | `backend/app/knowledge.py`, UI *Create your digital twin expert* |
+| **Train & validate** | Supervised training with a validation gate per workflow step, golden data + model settings, RLHF-style preference learning | `backend/app/training.py`, UI *Train & validate* |
 | **Data Readiness Agent** | Finds missing, frozen, spiking and conflicting sensor data, scores completeness and trust, and turns raw data into features (unknown stays unknown). | `backend/app/readiness.py` |
 | **Dana digital engineer** | Root-cause reasoning from approved expert rules. A pure symbolic Dana program, so every conclusion cites its rule. | `backend/dana/digital_engineer.na` |
 | **ACM consequence engine** | Simulates every action over the shift on a copy of the estimated chamber state. It predicts yield, loss, downtime, risk and confidence, checks engineering constraints, recommends the cheapest safe action, binds human approval to one exact plan, executes it once, compares predicted with actual and learns. | `backend/app/acm.py` |
@@ -73,7 +74,7 @@ scores three approaches on the same reproducible incidents.
 ### Where ACM fits
 
 ```
-Human expert            teaches knowledge and decision-making     → Knowledge Capture Studio (expert-approved)
+Human expert            teaches knowledge and decision-making     → Create your digital twin expert (expert-approved)
       ↓
 Dana                    understands the problem, proposes actions → digital_engineer.na: ranked causes;
       ↓                                                             first-line action per plausible cause + generic options
@@ -111,10 +112,34 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
    Unsafe plans are blocked, with the constraint that blocks them.
 5. You approve the recommended plan, then execute it once and see predicted vs actual, plus what was learned.
 6. Three live questions: *Why did yield drop? Can we trust the diagnosis? What if we continue?*
-7. **Knowledge Capture Studio**: fill in the sample interview, extract it, approve a few items, and watch
+7. **Create your digital twin expert**: check the job description (workflow steps and their KPI targets), fill in the sample interview, extract it, approve a few items, and watch
    the Simulation change. For example, the new constraint "never continue when probe and controller
    disagree by more than 3 °C" adds a block.
 8. **Evaluation**: 60 seeded incidents, three approaches, scores computed against the ground truth.
+
+### Train & validate: supervised learning, golden data, RLHF-style feedback
+
+1. **Job description → gates.** Each workflow step of the job description points to one measurable KPI with a
+   target (root-cause accuracy, best action among the proposals, consequence accuracy, unsafe = 0, optimal
+   action, loss vs best). These are the validation gates.
+2. **Supervised loop.** The digital twin runs on 40 labelled training incidents (seeds 2000–2039); the labels are
+   the synthetic fab's hidden ground truth (true cause, actual yield of every action). Each iteration fits
+   ACM's process model (yield loss per unit of each fault, growth per hour) by one gradient step on the mean
+   squared prediction error, kept only if the error goes down. After each iteration the gates are measured on
+   30 separate validation incidents (seeds 3000–3029). The loop stops when every gate passes.
+3. **Measured result** (default targets): the untrained expert model fails two gates (optimal action 90% < 93%,
+   loss vs best 101.6% > 101.5%). After 2 iterations the training error is 29% lower (6.04 → 4.29) and all
+   gates pass (optimal 93.3%, loss vs best 101.2%), in about 4 s. The default targets were set just above the
+   untrained baseline so the demo shows the loop working; edit them in the job description.
+4. **Golden data + model settings.** Saving is refused until every gate passes. It writes
+   `backend/data/golden/golden_set.json` (the validation cases with labels and the approved answers),
+   `backend/data/model_settings.json` and `model_history.json`; the Simulation then predicts with the trained model.
+5. **RLHF-style learning.** On the Simulation page a reviewer says which plan they prefer ("P2 over P1, because…";
+   blocked plans are excluded). A Bradley–Terry update moves two policy weights (risk, downtime) in the
+   decision objective towards those preferences, and is kept only if every gate still passes. Honest scope: a
+   small preference model on two weights, not neural-network RLHF; if no weight setting can satisfy a
+   preference (a plan that costs more *and* stops longer at the same risk), the policy is left unchanged and the
+   page says so.
 
 ### Human Incentives *(draft model)*
 
@@ -152,6 +177,7 @@ or the Evaluation page).
 | Seed expert knowledge: ontology, 9 rules, 8 actions, 3 constraints, consequence models, process model, criteria | `backend/knowledge/seed.json` (live copy: `backend/data/knowledge.json`) |
 | Dana program + bridge (batch runs through `DanaSandbox`) | `backend/dana/digital_engineer.na`, `backend/dana/run_dana.py`, `backend/app/diagnosis.py` |
 | ACM engine, approval hash, observation, learning | `backend/app/acm.py` |
+| Job description, training loop, gates, golden data, RLHF update | `backend/app/knowledge.py` (job), `backend/app/training.py` |
 | Evaluation and the generic stand-in | `backend/app/evaluation.py` |
 | API (FastAPI) and UI (React + TypeScript + Vite) | `backend/app/main.py`, `frontend/src/` |
 
@@ -174,7 +200,7 @@ identical results.
 
 The ACM-V2 approach (simulate on a copy, check rules, approve one exact plan, execute once, compare)
 was re-implemented for a fab, with Dana as the reasoning layer. Python 3.12, FastAPI, React 18, Vite 5,
-pytest (16 tests). Built with Claude Code.
+pytest (20 tests). Built with Claude Code.
 
 ### Business scale-up plan *(draft)*
 
@@ -218,10 +244,16 @@ Requirements: Linux or WSL, Python 3.12, Node 18+, `curl`, `ss`; `uv` recommende
 git clone https://github.com/Sherlock2019/Human-X-AI.git && cd Human-X-AI
 ./start.sh            # installs, builds the UI, serves http://127.0.0.1:9350
 ./start.sh dana       # optional: install the Dana runtime (a few minutes), then ./start.sh restart
-./start.sh test       # 16 backend tests
+./start.sh test       # 20 backend tests
 ./start.sh studio     # Aitomatic's own Dana Agent Studio on http://127.0.0.1:9360 (studio-stop to stop)
 ./start.sh stop
 ```
+
+**Online demo (EC2, zero-downtime A/B deploy):** https://humanxai.100-31-100-157.sslip.io
+`bash deploy/ec2-deploy.sh` builds the UI, ships the committed code, starts it in the idle slot (9350/9351),
+health-checks it and only then switches nginx; the previous slot keeps running.
+`bash deploy/ec2-deploy.sh rollback` switches back instantly; `status` shows both slots. The demo's data on
+the EC2 (knowledge, golden data, model settings) is backed up before every release. No login: it is a demo.
 
 Dana itself: `~/.cache/humanxai-dana/bin/dana --version` prints `Dana 0.6.0.3.post3`. Running
 `dana backend/dana/digital_engineer.na` executes the program. The plain `pip install dana` from the

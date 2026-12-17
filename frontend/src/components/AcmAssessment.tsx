@@ -1,7 +1,8 @@
 // The ACM section of the Control Center, laid out like ACM-V2's "Consequence Assessment" page
 // (frontend/src/pages/Assessment.tsx): goal & pre-check, ACM recommendation, predicted change across
 // connected objects (RelationshipGraph), live 2D view, side-by-side comparison (R31), plan cards, human review.
-import { money, pct, type Any } from "../api";
+import { useEffect, useState } from "react";
+import { api, money, pct, type Any } from "../api";
 import { AcmStage, OBJECTS, RELS, buildTimeline, type StagePhase } from "./AcmStage";
 
 // ---- RelationshipGraph, ported from ACM-V2 components/RelationshipGraph.tsx ----------------------
@@ -54,6 +55,35 @@ function RelationshipGraph({ deltas, effectOf }: { deltas: Record<string, string
       </svg>
       <figcaption className="faint tiny mt-s">Arrows point from source to target. Dashed means a check, not a physical link. Highlighted objects change in the prediction (green = benefit, amber = warning, red = blocked).</figcaption>
     </figure>
+  );
+}
+
+// ---- human feedback for RLHF-style learning ---------------------------------------------------------
+function FeedbackBox({ options, rec, pid }: { options: Any[]; rec: Any; pid: (a: string) => string }) {
+  const alts = options.filter((o) => o.predicted && o.status !== "BLOCKED" && o.action !== rec.action);
+  const [pick, setPick] = useState(alts[0]?.action ?? "");
+  const [reason, setReason] = useState("");
+  const [msg, setMsg] = useState("");
+  useEffect(() => { setMsg(""); setPick(alts[0]?.action ?? ""); }, [rec.action, options.length]);
+  if (!alts.length) return null;
+  const send = (preferred: string, other: string) => api("/feedback", { preferred, other, reason })
+    .then((r) => setMsg(`✓ Recorded (${r.n} preference(s)). Train & validate → "Learn from preferences" updates the policy.`)).catch((e) => setMsg(e.message));
+  const next = [...alts].sort((a, b) => a.predicted.total_loss - b.predicted.total_loss)[0];
+  return (
+    <section className="glass panel rise" aria-label="Human feedback">
+      <div className="panel-head"><h2 className="hud-label">Do you agree with ACM? · human feedback (RLHF)</h2><span className="tiny faint">used to tune the decision policy, never to skip a constraint</span></div>
+      <div className="row">
+        <button className="btn" onClick={() => send(rec.action, next.action)}>👍 Agree: {pid(rec.action)} over {pid(next.action)}</button>
+        <span className="small dim">or I prefer</span>
+        <select value={pick} onChange={(e) => setPick(e.target.value)} className="chip" style={{ padding: "6px 10px" }}>
+          {alts.map((o) => <option key={o.action} value={o.action}>{pid(o.action)} · {o.label}</option>)}
+        </select>
+        <span className="small dim">over {pid(rec.action)} because</span>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. less risk on this line" style={{ flex: 1, minWidth: 180, padding: "8px 10px", border: "1px solid var(--glass-border-hi)", borderRadius: 8 }} />
+        <button className="btn-primary" onClick={() => send(pick, rec.action)}>Send preference</button>
+      </div>
+      {msg && <p className="small mt-s accent">{msg}</p>}
+    </section>
   );
 }
 
@@ -147,6 +177,8 @@ export function AcmAssessment({ v, sel, setSel, ran, run, approve, execute }: { 
               This follows from the expert consequence models and the measured data only. It is not a guarantee about the real chamber, and it still needs your approval.
             </p>
           </section>
+
+          {rec && <FeedbackBox options={options} rec={rec} pid={pid} />}
 
           <div className="grid g2 rise">
             <section className="glass panel">

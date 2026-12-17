@@ -27,9 +27,20 @@ class Store:
         self.kb = self._load()
 
     def _load(self) -> dict:
-        if self.path.exists():
-            return json.loads(self.path.read_text())
-        return json.loads(SEED.read_text())
+        if not self.path.exists():
+            return json.loads(SEED.read_text())
+        kb = json.loads(self.path.read_text())
+        # repair: earlier versions added the same draft again on every Extract; keep the first copy
+        for kind in ("rules", "actions", "constraints", "consequences", "criteria"):
+            seen, keep = set(), []
+            for x in kb.get(kind, []):
+                s = json.dumps({k: v for k, v in x.items() if k not in ("id", "status", "source")}, sort_keys=True)
+                if x.get("status") == "draft" and s in seen:
+                    continue
+                seen.add(s)
+                keep.append(x)
+            kb[kind] = keep
+        return kb
 
     def save(self):
         with _lock:
@@ -54,7 +65,17 @@ class Store:
                 cons[c["action"]] = c
         kb["consequences"] = list(cons.values())
         kb["ontology"]["edges"] = [e for e in kb["ontology"]["edges"] if e.get("status", "approved") == "approved"]
+        if kb.get("trained", {}).get("process_model"):  # saved by the training loop (golden data + model settings)
+            kb["process_model"] = kb["trained"]["process_model"]
         return kb
+
+    def job(self) -> dict:
+        return self.kb.get("job") or copy.deepcopy(JOB_SAMPLE)
+
+    def set_job(self, job: dict) -> dict:
+        self.kb["job"] = job
+        self.save()
+        return job
 
     # ---- studio ----------------------------------------------------------------------------
     def drafts(self) -> list[dict]:
@@ -67,12 +88,20 @@ class Store:
     def add_drafts(self, items: list[dict]) -> list[dict]:
         added = []
         known_edges = {(e["from"], e["rel"], e["to"]) for e in self.kb["ontology"]["edges"]}
+
+        def sig(kind, x):  # what makes two items the same, whatever their id or status
+            return json.dumps({k: v for k, v in x.items() if k not in ("id", "status", "source")}, sort_keys=True)
         for d in items:
             if d["kind"] not in KINDS:
                 continue
             kind, item = d["kind"], dict(d["item"], status="draft", source="interview")
             if kind == "causal" and (item["from"], item["rel"], item["to"]) in known_edges:
                 added.append({"kind": kind, "item": dict(item, status="already known")})
+                continue
+            coll0 = self.kb["ontology"]["edges"] if kind == "causal" else self.kb[kind]
+            if kind == "actions" and any(x.get("id") == item.get("id") for x in coll0) or \
+                    any(sig(kind, x) == sig(kind, item) for x in coll0):
+                added.append({"kind": kind, "item": dict(item, status="already known")})  # extracted twice: skip
                 continue
             coll = self.kb["ontology"]["edges"] if kind == "causal" else self.kb[kind]
             item.setdefault("id", f"X-{kind[:3].upper()}-{len(coll) + 1:02d}")
@@ -112,6 +141,36 @@ class Store:
         rec["n"] += 1
         self.save()
         return rec
+
+
+# ---- job description of the digital twin expert (editable in the Studio) -----------------------------
+# Each workflow step points to one measurable KPI (training.METRICS) with a target: the validation gate.
+# Default targets sit just above the untrained baseline so the training loop has something to achieve.
+JOB_SAMPLE = {
+    "role": "Plasma-etch digital process engineer (ETCH-07, Fab 01 · Line 03)",
+    "mission": "Keep ETCH-07 at target yield at the lowest loss per shift, without breaking an engineering constraint.",
+    "tasks": ["Detect a yield drop and check whether the data can be trusted",
+              "Find the root cause from sensors, wafer maps and lots",
+              "Propose and compare corrective actions, with their consequences",
+              "Recommend one plan for human approval, then verify the result"],
+    "workflow": [
+        {"name": "Check data readiness", "kpi": "", "target": 0},
+        {"name": "Diagnose the root cause", "kpi": "root_cause_accuracy", "target": 95},
+        {"name": "Propose actions", "kpi": "proposal_coverage", "target": 95},
+        {"name": "Simulate consequences (ACM)", "kpi": "consequence_accuracy", "target": 95},
+        {"name": "Check engineering constraints", "kpi": "unsafe_recommendations", "target": 0},
+        {"name": "Recommend the best plan", "kpi": "optimal_action", "target": 93},
+        {"name": "Deliver the result", "kpi": "loss_vs_best", "target": 101.5},
+    ],
+    "results": ["A recommended plan with predicted yield, loss, downtime and risk",
+                "An approval record bound to one exact plan", "Predicted vs actual after execution"],
+    "tools": ["FDC sensors · tool logs · metrology", "Dana runtime (digital_engineer.na)",
+              "ACM consequence simulator", "Expert knowledge base"],
+    "success": ["Yield back above 95 % on the next two lots", "No engineering constraint broken",
+                "Loss close to the best possible action"],
+    "failure": ["Wrong root cause, or acting on untrusted data", "An unsafe action recommended (e.g. setpoint change)",
+                "Prediction far from the actual yield", "Continuing production while yield keeps falling"],
+}
 
 
 # ---- interview → structured knowledge (deterministic pattern extractor) ------------------------

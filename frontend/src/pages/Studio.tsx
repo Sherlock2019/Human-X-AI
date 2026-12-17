@@ -43,11 +43,13 @@ export default function Studio({ onChange }: { onChange: () => void }) {
   return (
     <div className="grid">
       <section className="card span2">
-        <h1>Knowledge Capture Studio</h1>
-        <p className="muted">A senior engineer is about to retire after {qs.expert.years} years. The studio interviews them and turns their experience into structured knowledge that can be reviewed. <b>Nothing reaches Dana or ACM until the expert approves it.</b></p>
+        <h1>Create your digital twin expert</h1>
+        <p className="muted">A senior engineer is about to retire after {qs.expert.years} years. First describe the job the digital twin will do, like a job description: role, tasks, workflow, results, tools, what success and failure look like, and the KPI that measures each step. Then the interview turns the expert's experience into structured knowledge. <b>Nothing reaches Dana or ACM until the expert approves it.</b> The KPIs become the validation gates of <b>Train &amp; validate</b>.</p>
         <div className="expert"><span className="avatar">{qs.expert.name[0]}</span><div><b>{qs.expert.name}</b><div className="muted small">{qs.expert.role} · {qs.expert.years} years</div></div></div>
       </section>
       {err && <div className="card span2 error">{err}</div>}
+
+      <JobDescription />
 
       <section className="card">
         <div className="row between"><h2>1 · Interview</h2><button className="ghost" onClick={() => setAnswers(qs.sample)}>Fill with a sample interview</button></div>
@@ -94,6 +96,56 @@ export default function Studio({ onChange }: { onChange: () => void }) {
         </div>
       </section>
     </div>
+  );
+}
+
+// Job description of the digital twin expert: role, tasks, workflow (each step → KPI + target), results,
+// tools, success, failure. Saved on the server; the KPIs are the validation gates of the training loop.
+const LISTS: [string, string][] = [["tasks", "Tasks"], ["results", "Results (deliverables)"], ["tools", "Tools"],
+  ["success", "What success looks like"], ["failure", "What failure looks like"]];
+function JobDescription() {
+  const [job, setJob] = useState<Any>(null);
+  const [metrics, setMetrics] = useState<Any>({});
+  const [msg, setMsg] = useState("");
+  useEffect(() => { api("/twin/job").then((r) => { setJob(r.job); setMetrics(r.metrics); }); }, []);
+  if (!job) return null;
+  const set = (k: string, v: Any) => { setJob({ ...job, [k]: v }); setMsg(""); };
+  const setStep = (i: number, k: string, v: Any) => set("workflow", job.workflow.map((s: Any, j: number) => (j === i ? { ...s, [k]: v } : s)));
+  const save = () => api("/twin/job", job).then(() => setMsg("✓ Saved. Train & validate now uses these KPIs as gates.")).catch((e) => setMsg(e.message));
+  return (
+    <section className="card span2 jd">
+      <div className="row between"><h2>A · Job description of the digital twin</h2><div className="row gap"><span className="muted small">{msg}</span><button className="primary" onClick={save}>Save job description</button></div></div>
+      <div className="jd-grid">
+        <label>Role<input value={job.role} onChange={(e) => set("role", e.target.value)} /></label>
+        <label>Mission<input value={job.mission ?? ""} onChange={(e) => set("mission", e.target.value)} /></label>
+      </div>
+      <h3>Workflow · KPI to measure at each step (validation gate)</h3>
+      <table className="t small">
+        <thead><tr><th>#</th><th>Step</th><th>KPI</th><th>Target</th><th>How it is measured</th></tr></thead>
+        <tbody>
+          {job.workflow.map((s: Any, i: number) => {
+            const m = metrics[s.kpi];
+            return (
+              <tr key={i}>
+                <td><span className="step-n" style={{ width: 22, height: 22, fontSize: 11 }}>{i + 1}</span></td>
+                <td><input value={s.name} onChange={(e) => setStep(i, "name", e.target.value)} /></td>
+                <td><select value={s.kpi} onChange={(e) => setStep(i, "kpi", e.target.value)}>
+                  <option value="">(no gate)</option>
+                  {Object.entries(metrics).map(([k, mm]: Any) => <option key={k} value={k}>{mm.label}</option>)}
+                </select></td>
+                <td>{s.kpi ? <span className="row gap">{m?.better === "higher" ? "≥" : "≤"}<input type="number" step="0.5" value={s.target} onChange={(e) => setStep(i, "target", Number(e.target.value))} style={{ width: 80 }} />{m?.unit}</span> : <span className="muted">—</span>}</td>
+                <td className="muted">{m?.how ?? "not measured yet"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="jd-lists">
+        {LISTS.map(([k, label]) => (
+          <label key={k}>{label}<textarea rows={4} value={(job[k] ?? []).join("\n")} onChange={(e) => set(k, e.target.value.split("\n"))} /><span className="tiny muted">one per line</span></label>
+        ))}
+      </div>
+    </section>
   );
 }
 

@@ -145,15 +145,19 @@ def compare(features: dict, diagnosis: dict, kb: dict) -> dict:
         if o["predicted"]:
             o["savings_vs_continue"] = cont["predicted"]["total_loss"] - o["predicted"]["total_loss"]
     rank = {"Low": 0, "Medium": 1, "High": 2}
+    pol = kb.get("policy") or {"risk_weight": 300.0, "downtime_weight": 0.0}  # tuned by RLHF-style feedback
     allowed = [o for o in options if o["predicted"] and o["status"] != "BLOCKED"]
-    best = min(allowed, key=lambda o: (o["predicted"]["total_loss"] + 300 * rank[o["risk"]], rank[o["risk"]])) if allowed else None
+    best = min(allowed, key=lambda o: (o["predicted"]["total_loss"] + pol["risk_weight"] * rank[o["risk"]]
+                                       + pol["downtime_weight"] * o["downtime_min"], rank[o["risk"]])) if allowed else None
     for o in options:
         o["recommended"] = best is not None and o["action"] == best["action"]
     options.sort(key=lambda o: (o["predicted"] is None, o["predicted"]["total_loss"] if o["predicted"] else 0))
     return {"state_estimate": est, "options": options, "recommended": best["action"] if best else None,
             "n_library": len(kb["actions"]),
-            "optimization": "minimise predicted total loss + $300 per risk level, over actions that are not "
-                            "blocked and have a consequence model",
+            "policy": pol,
+            "optimization": f"minimise predicted total loss + ${pol['risk_weight']:g} per risk level"
+                            + (f" + ${pol['downtime_weight']:g} per minute of downtime" if pol["downtime_weight"] else "")
+                            + ", over actions that are not blocked and have a consequence model",
             "why": _why(best, cont, options) if best else "No safe action with a consequence model."}
 
 

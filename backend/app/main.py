@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import acm, diagnosis, evaluation, fab, knowledge, readiness
+from . import acm, diagnosis, evaluation, fab, knowledge, readiness, training
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT.parent / "frontend" / "dist"
@@ -245,6 +245,96 @@ def studio_decide(req: Decide):
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     return {"item": item, "drafts": store.drafts()}
+
+
+# ---- digital twin job description, supervised training, golden data, RLHF -------------------
+LAST_TRAIN = knowledge.DATA / "training_last.json"
+
+
+@app.get("/api/twin/job")
+def get_job():
+    return {"job": store.job(), "metrics": training.METRICS}
+
+
+@app.post("/api/twin/job")
+def set_job(job: dict):
+    for s in job.get("workflow", []):
+        if s.get("kpi") and s["kpi"] not in training.METRICS:
+            raise HTTPException(400, f"Unknown KPI {s['kpi']}")
+    return {"job": store.set_job(job)}
+
+
+@app.get("/api/training")
+def training_state():
+    last = json.loads(LAST_TRAIN.read_text()) if LAST_TRAIN.exists() else None
+    return {"last": last, "saved": training.saved(), "job": store.job(), "metrics": training.METRICS,
+            "policy": store.approved().get("policy", training.DEFAULT_POLICY),
+            "preferences": store.kb.get("preferences", []), "rlhf": store.kb.get("rlhf_log", [])}
+
+
+@app.post("/api/training/run")
+def training_run():
+    kb = store.approved()
+    # always start from the expert's process model as written (not from an earlier trained one)
+    res = training.train(dict(kb, process_model=store.kb["process_model"]), store.job())
+    res["kb_version"] = acm.kb_version(kb)
+    LAST_TRAIN.parent.mkdir(parents=True, exist_ok=True)
+    LAST_TRAIN.write_text(json.dumps(res))
+    return training_state()
+
+
+@app.post("/api/training/save")
+def training_save():
+    if not LAST_TRAIN.exists():
+        raise HTTPException(400, "Run the training first.")
+    res = json.loads(LAST_TRAIN.read_text())
+    if not res.get("passed"):
+        raise HTTPException(409, "Every validation gate must pass before the model can be saved.")
+    kb = store.approved()
+    settings = training.save(dict(kb, process_model=res["process_model"]), store.job(), res, acm.kb_version(kb))
+    store.kb["trained"] = {"process_model": res["process_model"], "saved_at": settings["saved_at"]}
+    store.save()
+    _cache.clear()
+    _eval_cache.clear()
+    return training_state()
+
+
+class Feedback(BaseModel):
+    preferred: str
+    other: str
+    reason: str = ""
+
+
+@app.post("/api/feedback")
+def feedback(req: Feedback):
+    """Human preference between two simulated plans of the current incident (RLHF-style data)."""
+    v = view()
+    opts = {o["action"]: o for o in v["acm"]["options"] if o["predicted"] and o["status"] != "BLOCKED"}
+    if req.preferred not in opts or req.other not in opts or req.preferred == req.other:
+        raise HTTPException(400, "Pick two different plans that ACM could predict and that no constraint blocks.")
+    feat = lambda o: {"action": o["action"], "label": o["label"], "risk": o["risk"],  # noqa: E731
+                      "downtime_min": o["downtime_min"], "predicted": {"total_loss": o["predicted"]["total_loss"]}}
+    p = {"incident": v["incident"]["id"], "at": time.strftime("%Y-%m-%d %H:%M:%S"), "reason": req.reason[:300],
+         "preferred_feat": feat(opts[req.preferred]), "other_feat": feat(opts[req.other]),
+         "recommended": v["acm"]["recommended"]}
+    store.kb.setdefault("preferences", []).append(p)
+    store.save()
+    return {"ok": True, "n": len(store.kb["preferences"])}
+
+
+@app.post("/api/rlhf/update")
+def rlhf_update():
+    kb = store.approved()
+    res = training.rlhf_update(kb, store.job(), store.kb.get("preferences", []))
+    if res.get("changed"):
+        store.kb["policy"] = res["new"]
+    store.kb.setdefault("rlhf_log", []).append({"at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                                **{k: res.get(k) for k in ("old", "new", "accepted", "reason", "agree_before",
+                                                                           "agree_after", "n_prefs")}})
+    store.save()
+    _cache.clear()
+    _eval_cache.clear()
+    return training_state() | {"result": res}
 
 
 # ---- evaluation ------------------------------------------------------------------------------

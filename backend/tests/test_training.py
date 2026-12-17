@@ -1,0 +1,55 @@
+"""Job description, supervised training with validation gates, golden data, RLHF-style update, draft dedupe."""
+import json
+
+import pytest
+
+from app import knowledge, training
+
+
+@pytest.fixture()
+def store(tmp_path):
+    s = knowledge.Store(tmp_path / "knowledge.json")
+    s.reset()
+    return s
+
+
+def test_extract_twice_adds_no_duplicate_drafts(store):
+    items = [i for i in knowledge.extract(knowledge.SAMPLE_INTERVIEW) if i["kind"] != "unparsed"]
+    store.add_drafts(items)
+    n = len(store.drafts())
+    store.add_drafts(items)
+    assert len(store.drafts()) == n
+
+
+def test_training_reaches_the_default_gates_and_lowers_the_error(store):
+    kb, job = store.approved(), store.job()
+    res = training.train(kb, job)
+    first, last = res["iterations"][0], res["iterations"][-1]
+    assert not first["all_pass"], "the untrained model should fail at least one default gate"
+    assert res["passed"] and last["all_pass"]
+    assert last["train_mse"] < first["train_mse"]
+    # validation cases are never used for fitting
+    assert set(range(res["train_seeds"][0], res["train_seeds"][1] + 1)).isdisjoint(range(res["val_seeds"][0], res["val_seeds"][1] + 1))
+
+
+def test_save_requires_passing_gates(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(training, "DATA", tmp_path)
+    monkeypatch.setattr(training, "GOLDEN", tmp_path / "golden")
+    with pytest.raises(ValueError):
+        training.save(store.approved(), store.job(), {"passed": False}, "v0")
+    res = training.train(store.approved(), store.job())
+    s = training.save(store.approved(), store.job(), res, "v1")
+    golden = json.loads((tmp_path / "golden" / "golden_set.json").read_text())
+    assert s["golden_cases"] == len(golden) == training.N_VAL
+    assert all(g["approved_answer"]["action"] for g in golden)
+
+
+def test_rlhf_update_follows_the_preference_and_keeps_the_gates(store):
+    kb, job = store.approved(), store.job()
+    low_risk_slow = {"action": "full_maintenance", "risk": "Low", "downtime_min": 120, "predicted": {"total_loss": 12000}}
+    high_risk_fast = {"action": "continue", "risk": "High", "downtime_min": 0, "predicted": {"total_loss": 11500}}
+    prefs = [{"preferred_feat": low_risk_slow, "other_feat": high_risk_fast}] * 3
+    res = training.rlhf_update(kb, job, prefs)
+    assert res["new"]["risk_weight"] > res["old"]["risk_weight"]
+    assert res["agree_after"] >= res["agree_before"]
+    assert res["accepted"] == all(g["pass"] for g in res["gates"])
