@@ -24,12 +24,41 @@ def test_extract_twice_adds_no_duplicate_drafts(store):
 def test_training_reaches_the_default_gates_and_lowers_the_error(store):
     kb, job = store.approved(), store.job()
     res = training.train(kb, job)
-    first, last = res["iterations"][0], res["iterations"][-1]
+    first, last = res["iterations"][0], res["iterations"][res["kept_iteration"]]
     assert not first["all_pass"], "the untrained model should fail at least one default gate"
     assert res["passed"] and last["all_pass"]
     assert last["train_mse"] < first["train_mse"]
     # validation cases are never used for fitting
     assert set(range(res["train_seeds"][0], res["train_seeds"][1] + 1)).isdisjoint(range(res["val_seeds"][0], res["val_seeds"][1] + 1))
+
+
+def test_training_checks_every_step_of_every_case_and_fixes_wrong_steps(store):
+    res = training.train(store.approved(trained=False), store.job())
+    its, kept = res["iterations"], res["iterations"][res["kept_iteration"]]
+    steps = [c["key"] for c in res["checks"]]
+    assert len(steps) == 7 and all(set(it["train_wrong"]) == set(steps) for it in its)
+    assert all(len(it["grid"]) == training.N_TRAIN and all(len(g["ok"]) == 7 for g in it["grid"]) for it in its)
+    assert kept["wrong_total"] < its[0]["wrong_total"], "training must leave fewer wrong steps than the expert's knowledge"
+    # the earliest wrong step is fixed first by its own learner: diagnosis before the process model
+    learners = [it["fix"]["learner"] for it in its if it["fix"]]
+    assert learners[0].startswith("Diagnosis")
+    assert its[1]["train_wrong"]["diagnose"] < its[0]["train_wrong"]["diagnose"]
+    assert any(c["param"].startswith("R-D") for c in res["rule_changes"])
+    # every remaining wrong step is listed with its case and reason; the review pack shows the first wrong steps
+    assert len(res["remaining_wrong"]) == kept["wrong_total"]
+    pack = training.review_pack(store.approved(trained=False), res)
+    assert all(w["root"] for w in pack["remaining"]) and any(c["param"].startswith("R-D") for c in pack["changes"])
+    # data readiness has a real KPI now (it used to have none)
+    assert any(g["metric"] == "data_fault_detection" for g in kept["gates"])
+
+
+def test_saved_rules_are_used_by_the_twin(store):
+    res = training.train(store.approved(trained=False), store.job())
+    store.kb["trained"] = {"process_model": res["process_model"], "rules": res["rules"], "proposal_min_p": res["min_p"]}
+    kb = store.approved()
+    assert kb["proposal_min_p"] == res["min_p"]
+    assert {r["id"]: r["when"] for r in kb["rules"]} == {r["id"]: r["when"] for r in res["rules"]}
+    assert store.approved(trained=False)["rules"] != kb["rules"]
 
 
 def test_save_requires_passing_gates(store, tmp_path, monkeypatch):

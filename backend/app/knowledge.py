@@ -53,9 +53,10 @@ class Store:
         self.kb = json.loads(SEED.read_text())
         self.save()
 
-    def approved(self) -> dict:
+    def approved(self, trained: bool = True) -> dict:
         """The view Dana and ACM use: approved items only; an approved consequence model
-        replaces the earlier one for the same action."""
+        replaces the earlier one for the same action. trained=False: the expert's knowledge as written,
+        without what an approved training run learned (the training loop starts from it)."""
         kb = copy.deepcopy(self.kb)
         for k in ("rules", "actions", "constraints", "criteria"):
             kb[k] = [x for x in kb[k] if x.get("status", "approved") == "approved"]
@@ -65,12 +66,25 @@ class Store:
                 cons[c["action"]] = c
         kb["consequences"] = list(cons.values())
         kb["ontology"]["edges"] = [e for e in kb["ontology"]["edges"] if e.get("status", "approved") == "approved"]
-        if kb.get("trained", {}).get("process_model"):  # saved by the training loop (golden data + model settings)
-            kb["process_model"] = kb["trained"]["process_model"]
+        tr = kb.get("trained") or {}
+        if trained and tr.get("process_model"):  # saved by the training loop (golden data + model settings)
+            kb["process_model"] = tr["process_model"]
+        if trained and tr.get("rules"):  # learned thresholds / weights of the expert's own rules (same ids)
+            learned = {r["id"]: r for r in tr["rules"]}
+            kb["rules"] = [dict(r, when=learned[r["id"]]["when"], weight=learned[r["id"]]["weight"])
+                           if r["id"] in learned else r for r in kb["rules"]]
+        if trained and tr.get("proposal_min_p") is not None:
+            kb["proposal_min_p"] = tr["proposal_min_p"]
+        if trained and tr.get("readiness"):
+            kb["readiness"] = tr["readiness"]
         return kb
 
     def job(self) -> dict:
-        return self.kb.get("job") or copy.deepcopy(JOB_SAMPLE)
+        job = self.kb.get("job") or copy.deepcopy(JOB_SAMPLE)
+        for s in job.get("workflow", []):  # older jobs: data readiness had no KPI (or a meaningless "≥ 0 %" one)
+            if "readiness" in s.get("name", "").lower() and (not s.get("kpi") or float(s.get("target") or 0) == 0):
+                s["kpi"], s["target"] = "data_fault_detection", 95
+        return job
 
     def set_job(self, job: dict) -> dict:
         self.kb["job"] = job
@@ -154,7 +168,7 @@ JOB_SAMPLE = {
               "Propose and compare corrective actions, with their consequences",
               "Recommend one plan for human approval, then verify the result"],
     "workflow": [
-        {"name": "Check data readiness", "kpi": "", "target": 0},
+        {"name": "Check data readiness", "kpi": "data_fault_detection", "target": 95},
         {"name": "Diagnose the root cause", "kpi": "root_cause_accuracy", "target": 95},
         {"name": "Propose actions", "kpi": "proposal_coverage", "target": 95},
         {"name": "Simulate consequences (ACM)", "kpi": "consequence_accuracy", "target": 95},

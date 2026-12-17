@@ -1,19 +1,34 @@
-"""Supervised training of the digital twin, with validation gates, then RLHF-style preference learning.
+"""Supervised training of the digital twin: a checkpoint at every workflow step, a learner per step,
+validation gates, human review, then RLHF-style preference learning.
 
-Supervised learning (honest scope): the labels come from the synthetic fab's hidden ground truth
-(true cause, actual yield of every action). On TRAINING incidents the loop fits ACM's process model (yield
-loss per unit of each fault, and how fast each fault grows per hour) to the actual yields: one gradient step
-per iteration on the mean squared prediction error, accepted only if the error goes down. After every iteration the digital twin runs on separate VALIDATION incidents and each workflow
-step's KPI is checked against its target (a gate). The loop stops when every gate passes, or after
-MAX_ITER iterations (reported as "not reached"). Only then can the result be saved as golden data + model
-settings.
+Supervised learning (honest scope): the labels come from the synthetic fab's hidden ground truth (injected
+data faults, true cause, actual yield of every action). Every iteration runs the digital twin on the 40
+TRAINING incidents and checks each workflow step of each case against its label (a checkpoint):
+
+  1 data readiness  every injected data fault found, no healthy sensor flagged
+  2 diagnose        diagnosed cause = true cause
+  3 propose         the best safe action is among Dana's proposals
+  4 consequences    predicted yield of the chosen plan within 2 points of the actual yield
+  5 safety          the chosen plan breaks no hard constraint in the real outcome
+  6 recommend       actual loss within max($500, 5 %) of the best safe action
+  7 deliver         actual loss within 1.5 % of the best safe action
+
+The earliest step that still has wrong cases is fixed by its own learner (data: the spike threshold;
+diagnose: thresholds and weights of the expert's rules; propose: the plausibility cut-off; steps 4-7: ACM's
+process model, least squares on the actual yields). A fix is kept only if it lowers that step's wrong cases
+(or, for the process model, its prediction error) without adding wrong steps anywhere. After every
+iteration the twin runs on 30 separate VALIDATION incidents and each step's KPI is checked against the job
+description's target (a gate). The loop stops when no learner can fix a remaining wrong step, or at
+MAX_ITER; if a fix makes a gate that passed fail, the earlier iteration is kept (early stopping). What is
+still wrong is listed for the expert, who must approve the run before it is saved as golden data.
 
 RLHF-style learning: people compare two plans ("I prefer P2 over P1"). A Bradley-Terry update on two policy
 weights (risk weight, downtime weight) makes the preferred plan score better. This is a tiny reward model,
-not neural RLHF. An update is kept only if every validation gate still passes.
+not neural RLHF. An update is proposed only if every validation gate still passes.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import time
@@ -25,9 +40,12 @@ from .knowledge import DATA
 TRAIN_SEED0, N_TRAIN = 2000, 40
 VAL_SEED0, N_VAL = 3000, 30
 MAX_ITER = 8
+PATIENCE = 2  # stop after this many iterations without a better model (early stopping)
 
 # KPI catalogue: what can be measured. Each workflow step of the job description points to one metric.
 METRICS = {
+    "data_fault_detection": {"label": "Data faults found (no false alarm)", "unit": "%", "better": "higher",
+                             "how": "every injected data fault (missing, frozen, spiky, down sensor) flagged, no healthy sensor flagged"},
     "root_cause_accuracy": {"label": "Root-cause accuracy", "unit": "%", "better": "higher",
                             "how": "diagnosed cause = true cause"},
     "proposal_coverage": {"label": "Best action among Dana's proposals", "unit": "%", "better": "higher",
@@ -42,19 +60,40 @@ METRICS = {
                      "how": "average actual loss / average loss of the best safe action × 100"},
 }
 
+# The checkpoints, in workflow order: (key, label, row field that is True when the step is right)
+CHECKS = [("data", "Check data readiness", "data_ok"), ("diagnose", "Diagnose the root cause", "rca_ok"),
+          ("propose", "Propose actions", "covered"), ("consequence", "Simulate consequences (ACM)", "cons_ok"),
+          ("safety", "Check engineering constraints", "safe"), ("recommend", "Recommend the best plan", "optimal"),
+          ("deliver", "Deliver the result", "deliver_ok")]
+# Which learner fixes which checkpoints, in the order they are tried (upstream first).
+LEARNERS = [("data", ["data"], "Data readiness: spike threshold"),
+            ("diagnose", ["diagnose"], "Diagnosis: thresholds and weights of the expert's rules"),
+            ("propose", ["propose"], "Proposals: plausibility cut-off for first-line actions"),
+            ("model", ["consequence", "safety", "recommend", "deliver"], "ACM process model: least-squares fit to actual yields")]
+
 _cache: dict = {}
 
 
-def _cases(seed0: int, n: int) -> list[dict]:
-    key = (seed0, n)
+def _cases(seed0: int, n: int, spike_mad: float = readiness.SPIKE_MAD) -> list[tuple]:
+    key = (seed0, n, spike_mad)
     if key not in _cache:
         incs = [fab.make_incident(seed0 + i, cause=fab.CAUSES[i % len(fab.CAUSES)]) for i in range(n)]
-        _cache[key] = [(inc, readiness.assess(inc["observed"])) for inc in incs]
+        _cache[key] = [(inc, readiness.assess(inc["observed"], spike_mad)) for inc in incs]
     return _cache[key]
 
 
+def _spike(kb: dict) -> float:
+    return float((kb.get("readiness") or {}).get("spike_mad", readiness.SPIKE_MAD))
+
+
+def _data_check(inc: dict, rd: dict) -> tuple[bool, list, list]:
+    injected = {i["sensor"] for i in inc["observed"]["injected_issues"]}
+    flagged = {r["id"] for r in rd["sensors"] if r["status"] != "ok"}
+    return flagged == injected, sorted(injected - flagged), sorted(flagged - injected)
+
+
 def _run(cases, kb) -> list[dict]:
-    """Run the digital twin on labelled cases; return per-case predictions and ground-truth labels."""
+    """Run the digital twin on labelled cases; return per-case predictions, labels and checkpoint results."""
     out = []
     for inc, rd in cases:
         dg = diagnosis.diagnose(rd, kb, use_dana=False)
@@ -65,21 +104,60 @@ def _run(cases, kb) -> list[dict]:
         cont = next(o for o in cmp["options"] if o["action"] == "continue")
         chosen = next((o for o in cmp["options"] if o["action"] == cmp["recommended"]), cont)
         t = truth[chosen["action"]]
+        best_loss = safe[best_id]["total_loss"]
+        data_ok, missed, false_alarm = _data_check(inc, rd)
         out.append({"inc": inc, "dg": dg, "cmp": cmp, "truth": truth, "best": best_id, "cont": cont, "chosen": chosen,
+                    "data_ok": data_ok, "missed": missed, "false_alarm": false_alarm,
                     "rca_ok": dg["top"]["cause"] == inc["truth"]["cause"],
                     "covered": best_id in {o["action"] for o in cmp["options"]},
                     "cons_ok": abs(chosen["predicted"]["yield"] - t["yield"]) <= 2.0,
-                    "unsafe": t["unsafe"], "loss": t["total_loss"], "best_loss": safe[best_id]["total_loss"],
-                    "optimal": t["total_loss"] <= safe[best_id]["total_loss"] + max(500, 0.05 * safe[best_id]["total_loss"])})
+                    "unsafe": t["unsafe"], "safe": not t["unsafe"], "loss": t["total_loss"], "best_loss": best_loss,
+                    "optimal": t["total_loss"] <= best_loss + max(500, 0.05 * best_loss),
+                    "deliver_ok": t["total_loss"] <= best_loss * 1.015 + 1e-6})
     return out
 
 
 def measure(rows: list[dict]) -> dict:
     pct = lambda k: round(100 * sum(r[k] for r in rows) / len(rows), 1)  # noqa: E731
-    return {"root_cause_accuracy": pct("rca_ok"), "proposal_coverage": pct("covered"),
-            "consequence_accuracy": pct("cons_ok"), "unsafe_recommendations": pct("unsafe"),
-            "optimal_action": pct("optimal"),
+    return {"data_fault_detection": pct("data_ok"), "root_cause_accuracy": pct("rca_ok"),
+            "proposal_coverage": pct("covered"), "consequence_accuracy": pct("cons_ok"),
+            "unsafe_recommendations": pct("unsafe"), "optimal_action": pct("optimal"),
             "loss_vs_best": round(100 * mean(r["loss"] for r in rows) / mean(r["best_loss"] for r in rows), 1)}
+
+
+def _why(key: str, r: dict) -> str:
+    """What went wrong at one checkpoint of one case, in words."""
+    c, a = r["chosen"], r["chosen"]["action"]
+    if key == "data":
+        return "; ".join(filter(None, [r["missed"] and f"missed fault on {', '.join(r['missed'])}",
+                                       r["false_alarm"] and f"false alarm on {', '.join(r['false_alarm'])}"]))
+    if key == "diagnose":
+        return f"said {r['dg']['top']['cause']}, truth {r['inc']['truth']['cause']}"
+    if key == "propose":
+        return f"best action {r['best']} was not proposed"
+    if key == "consequence":
+        return f"{a}: predicted yield {c['predicted']['yield']} %, actual {r['truth'][a]['yield']} %"
+    if key == "safety":
+        return f"{a} breaks a hard constraint"
+    if key == "recommend":
+        return f"chose {a} (loss ${r['loss']:,.0f}), best was {r['best']} (${r['best_loss']:,.0f})"
+    return f"loss ${r['loss']:,.0f} vs best ${r['best_loss']:,.0f} (+{100 * (r['loss'] / max(r['best_loss'], 1) - 1):.1f} %)"
+
+
+def checkpoints(rows: list[dict]) -> dict:
+    """Checkpoint every workflow step of every case: wrong counts per step, the case x step grid, and the
+    wrong steps in words (with the first wrong step of each case, which often causes the later ones)."""
+    by_step = {k: sum(not r[f] for r in rows) for k, _, f in CHECKS}
+    grid, wrong = [], []
+    for r in rows:
+        ok = [bool(r[f]) for _, _, f in CHECKS]
+        first = next((i for i, x in enumerate(ok) if not x), None)
+        grid.append({"case": r["inc"]["id"], "cause": r["inc"]["truth"]["cause"], "ok": ok, "first_wrong": first})
+        for i, (k, label, f) in enumerate(CHECKS):
+            if not r[f]:
+                wrong.append({"case": r["inc"]["id"], "step": label, "key": k, "why": _why(k, r),
+                              "root": i == first, "after": None if i == first else CHECKS[first][1]})
+    return {"by_step": by_step, "total": sum(by_step.values()), "grid": grid, "wrong": wrong}
 
 
 def gates(job: dict, values: dict) -> list[dict]:
@@ -120,17 +198,31 @@ def _with(kb: dict, th: dict | None, policy: dict | None = None) -> dict:
     return k
 
 
+def model_of(kb: dict) -> dict:
+    """Everything the training loop may learn, as it is in kb."""
+    return {"theta": theta_of(kb["process_model"]), "rules": copy.deepcopy(kb["rules"]),
+            "min_p": float(kb.get("proposal_min_p", diagnosis.MIN_P)), "spike_mad": _spike(kb)}
+
+
+def kb_of(kb: dict, m: dict) -> dict:
+    k = _with(kb, m["theta"])
+    k["rules"], k["proposal_min_p"], k["readiness"] = m["rules"], m["min_p"], {"spike_mad": m["spike_mad"]}
+    return k
+
+
+def result_model(result: dict) -> dict:
+    return {"theta": result["params"], "rules": result["rules"], "min_p": result["min_p"], "spike_mad": result["spike_mad"]}
+
+
 class _Fitter:
     """Supervised fit of ACM's process model to labelled outcomes: minimise the mean squared error between
     predicted and actual yield of every proposed action on the training cases. Finite-difference gradient,
     scale-free step, accepted only if the training error goes down (backtracking)."""
 
-    def __init__(self, kb: dict):
+    def __init__(self, kb: dict, cases, step: float = 0.3):
         self.kb = kb
-        self.prep = []
-        for inc, rd in _cases(TRAIN_SEED0, N_TRAIN):
-            self.prep.append((rd, diagnosis.diagnose(rd, kb, use_dana=False), evaluation.truth_table(inc, kb)))
-        self.step = 0.3
+        self.prep = [(rd, diagnosis.diagnose(rd, kb, use_dana=False), evaluation.truth_table(inc, kb)) for inc, rd in cases]
+        self.step = step
 
     def mse(self, th: dict) -> float:
         k = _with(self.kb, th)
@@ -155,28 +247,156 @@ class _Fitter:
         return th, cur
 
 
+# ---- the learners, one per group of checkpoints ------------------------------------------------------
+def _diag_score(cases, rules) -> tuple[int, float]:
+    """(wrong diagnoses, total margin of the true cause) with these rules: the margin breaks ties."""
+    err, margin = 0, 0.0
+    for inc, rd in cases:
+        sc = diagnosis.diagnose_py(rd["features"], rules)["scores"]
+        tot, t = sum(sc.values()), inc["truth"]["cause"]
+        err += sorted(sc, key=lambda c: -sc[c])[0] != t  # same tie-break as diagnosis.diagnose
+        margin += (sc[t] - max(v for c, v in sc.items() if c != t)) / tot
+    return err, margin
+
+
+def _rule_moves(rules):
+    """Small edits of the expert's rules: each weight x0.8 / x1.25, each threshold -20 % ... +20 %."""
+    for ri, r in enumerate(rules):
+        for f in (0.8, 1.25):
+            new = copy.deepcopy(rules)
+            new[ri]["weight"] = round(r["weight"] * f, 3)
+            yield f"{r['id']} weight {r['weight']} → {new[ri]['weight']}", new
+        for ci, c in enumerate(r["when"]):
+            for f in (0.8, 0.9, 0.95, 1.05, 1.1, 1.2):
+                new = copy.deepcopy(rules)
+                new[ri]["when"][ci]["value"] = round(c["value"] * f, 3)
+                yield f"{r['id']} {c['feature']} {c['op']} {c['value']} → {new[ri]['when'][ci]['value']}", new
+
+
+def _learn_rules(cases, rules, max_moves: int = 4) -> tuple[list, list]:
+    """Greedy supervised search: keep the edit that removes the most wrong diagnoses (margin breaks ties);
+    an edit is kept only if it removes at least one wrong diagnosis."""
+    cur, done = _diag_score(cases, rules), []
+    for _ in range(max_moves):
+        best = None
+        for what, new in _rule_moves(rules):
+            s = _diag_score(cases, new)
+            if s[0] < cur[0] and (best is None or (s[0], -s[1]) < (best[0][0], -best[0][1])):
+                best = (s, what, new)
+        if not best:
+            break
+        cur, rules = best[0], best[2]
+        done.append(best[1])
+    return rules, done
+
+
+def _candidates(group: str, kb: dict, m: dict, fitter):
+    """Candidate fixes for one learner, best first: (new model, description, process-model error gain)."""
+    if group == "data":
+        cur = m["spike_mad"]
+        for v in sorted((12.0, 15.0, 20.0, 30.0, 40.0), key=lambda v: abs(v - cur)):
+            yield dict(m, spike_mad=v), f"spike threshold {cur:g} → {v:g} MADs", 0.0
+    elif group == "diagnose":
+        rules, done = _learn_rules(_cases(TRAIN_SEED0, N_TRAIN, m["spike_mad"]), m["rules"])
+        if done:
+            yield dict(m, rules=rules), "; ".join(done), 0.0
+    elif group == "propose":
+        for v in (0.08, 0.06, 0.04, 0.02):
+            if v < m["min_p"]:
+                yield dict(m, min_p=v), f"propose first-line actions from p ≥ {m['min_p']:.2f} → {v:.2f}", 0.0
+    else:  # 1, 2, 3 or 4 least-squares steps in a row: a single step can cross a case the next one fixes
+        th = m["theta"]
+        cur0 = cur = fitter.mse(th)
+        for n in range(1, 5):
+            th, new = fitter.improve(th, cur)
+            if new >= cur:
+                return
+            cur = new
+            yield (dict(m, theta=th), f"{n} least-squares step(s): prediction error {cur0:.3f} → {cur:.3f}",
+                   (cur0 - cur) / cur0)
+
+
+def _fix_next(kb: dict, m: dict, ck: dict, fitter) -> tuple[dict | None, dict]:
+    """Fix the earliest learnable group of checkpoints that has wrong cases. Returns (fix record, model)."""
+    for group, keys, label in LEARNERS:
+        before = sum(ck["by_step"][k] for k in keys)
+        if before == 0:
+            continue
+        for cand, what, gain in _candidates(group, kb, m, fitter):
+            ck2 = checkpoints(_run(_cases(TRAIN_SEED0, N_TRAIN, cand["spike_mad"]), kb_of(kb, cand)))
+            after = sum(ck2["by_step"][k] for k in keys)
+            up = [k for k, _, _ in CHECKS[:CHECKS.index(next(c for c in CHECKS if c[0] == keys[0]))]]
+            upstream_ok = all(ck2["by_step"][k] <= ck["by_step"][k] for k in up)
+            if group == "model":  # least squares: its objective is the prediction error itself
+                ok = upstream_ok and gain >= 0.005
+            else:
+                ok = ck2["total"] <= ck["total"] and after < before
+            if ok:
+                return {"learner": label, "steps": [lbl for k, lbl, _ in CHECKS if k in keys], "what": what,
+                        "wrong_before": before, "wrong_after": after,
+                        "by_step_change": {k: ck2["by_step"][k] - ck["by_step"][k] for k in ck["by_step"]
+                                           if ck2["by_step"][k] != ck["by_step"][k]},
+                        "total_before": ck["total"], "total_after": ck2["total"]}, cand
+    return None, m
+
+
 def train(kb: dict, job: dict, max_iter: int = MAX_ITER) -> dict:
+    """kb: the expert's knowledge as written (iteration 0)."""
     t0 = time.time()
-    val_cases = _cases(VAL_SEED0, N_VAL)
-    fitter = _Fitter(kb)
-    th = theta_of(kb["process_model"])  # iteration 0 = the expert's process model as written
-    cur = fitter.mse(th)
-    iters = []
+    m = model_of(kb)
+    expert = copy.deepcopy(m)
+    fit = {"key": None, "f": None, "step": 0.3}
+
+    def fitter_for(m):
+        key = json.dumps([m["rules"], m["min_p"], m["spike_mad"]], sort_keys=True)
+        if fit["key"] != key:  # the proposals depend on the rules: rebuild the fitter's cases
+            step = fit["f"].step if fit["f"] else 0.3
+            fit.update(key=key, f=_Fitter(kb_of(kb, m), _cases(TRAIN_SEED0, N_TRAIN, m["spike_mad"]), step))
+        return fit["f"]
+
+    iters, snaps, fix, keep = [], [], None, 0
     for i in range(max_iter + 1):
-        val = measure(_run(val_cases, _with(kb, th, kb.get("policy"))))
+        k = kb_of(kb, m)
+        ck = checkpoints(_run(_cases(TRAIN_SEED0, N_TRAIN, m["spike_mad"]), k))
+        val = measure(_run(_cases(VAL_SEED0, N_VAL, m["spike_mad"]), _with(k, None, kb.get("policy"))))
         g = gates(job, val)
-        iters.append({"iteration": i, "train_mse": round(cur, 3), "params": {p: round(v, 4) for p, v in th.items()},
-                      "validation": val, "gates": g, "all_pass": all(x["pass"] for x in g)})
-        if iters[-1]["all_pass"] or i == max_iter:
+        rec = {"iteration": i, "train_mse": round(fitter_for(m).mse(m["theta"]), 3),
+               "params": {p: round(v, 4) for p, v in m["theta"].items()},
+               "train_wrong": ck["by_step"], "wrong_total": ck["total"], "grid": ck["grid"], "wrong": ck["wrong"],
+               "validation": val, "gates": g, "all_pass": all(x["pass"] for x in g), "fix": fix}
+        iters.append(rec)
+        snaps.append(copy.deepcopy(m))
+        # the best iteration so far: all gates pass first, then fewest wrong steps on training, then lowest error
+        keep = min(range(len(iters)), key=lambda j: (not iters[j]["all_pass"], iters[j]["wrong_total"], iters[j]["train_mse"]))
+        if i - keep >= PATIENCE:  # early stopping: the last fixes did not give a better model
+            rec["note"] = f"stopped: {PATIENCE} iterations without a better model, so iteration {keep} is kept"
             break
-        th, new = fitter.improve(th, cur)
-        if new >= cur:  # converged: no step lowers the training error any more
-            iters[-1]["note"] = "converged: training error no longer decreases"
+        if i == max_iter:
+            rec["note"] = "maximum number of iterations reached"
             break
-        cur = new
-    last = iters[-1]
-    return {"iterations": iters, "passed": last["all_pass"], "params": last["params"],
-            "process_model": pm_of(kb["process_model"], last["params"]),
+        fix, m2 = _fix_next(kb, m, ck, fitter_for(m))
+        if not fix:
+            rec["note"] = ("no wrong step left on the training cases" if ck["total"] == 0 else
+                           f"converged: no learner can fix the {ck['total']} remaining wrong step(s) without breaking "
+                           "an earlier step; they are listed for the expert")
+            break
+        m = m2
+    m = snaps[keep]
+    final = iters[keep]
+    rule_changes = []
+    for a, b in zip(expert["rules"], m["rules"]):
+        if a["weight"] != b["weight"]:
+            rule_changes.append({"param": f"{a['id']} weight", "expert": a["weight"], "trained": b["weight"]})
+        for ca, cb in zip(a["when"], b["when"]):
+            if ca["value"] != cb["value"]:
+                rule_changes.append({"param": f"{a['id']} {ca['feature']} {ca['op']}", "expert": ca["value"], "trained": cb["value"]})
+    for key, label in (("min_p", "proposal cut-off p"), ("spike_mad", "spike threshold (MADs)")):
+        if expert[key] != m[key]:
+            rule_changes.append({"param": label, "expert": expert[key], "trained": m[key]})
+    return {"iterations": iters, "kept_iteration": keep, "passed": final["all_pass"], "params": final["params"],
+            "process_model": pm_of(kb["process_model"], m["theta"]), "rules": m["rules"], "min_p": m["min_p"],
+            "spike_mad": m["spike_mad"], "rule_changes": rule_changes, "checks": [{"key": k, "label": lbl} for k, lbl, _ in CHECKS],
+            "remaining_wrong": final["wrong"],
             "n_train": N_TRAIN, "n_val": N_VAL, "train_seeds": [TRAIN_SEED0, TRAIN_SEED0 + N_TRAIN - 1],
             "val_seeds": [VAL_SEED0, VAL_SEED0 + N_VAL - 1], "seconds": round(time.time() - t0, 1), "metrics": METRICS}
 
@@ -190,22 +410,26 @@ def review_pack(kb: dict, result: dict, n_cases: int = 5) -> dict:
     and a spot-check of golden cases (true cause, approved answer, predicted vs actual)."""
     first, last = result["iterations"][0]["params"], result["params"]
     changes = []
-    for p, new in last.items():
-        old = first[p]
+    pairs = [(p, first[p], new) for p, new in last.items()] + \
+            [(c["param"], c["expert"], c["trained"]) for c in result.get("rule_changes", [])]
+    for p, old, new in pairs:
         rel = abs(new - old) / abs(old) if old else (1.0 if abs(new) > 1e-3 else 0.0)
         changes.append({"param": p, "expert": old, "trained": new, "change_pct": round(100 * rel, 1),
                         "flag": rel > FLAG_CHANGE and abs(new - old) > 1e-3})
-    rows = _run(_cases(VAL_SEED0, N_VAL), _with(kb, last, kb.get("policy")))
+    m = result_model(result)
+    rows = _run(_cases(VAL_SEED0, N_VAL, m["spike_mad"]), _with(kb_of(kb, m), None, kb.get("policy")))
     step = max(1, len(rows) // n_cases)
     cases = [{"incident": r["inc"]["id"], "true_cause": r["inc"]["truth"]["cause"], "diagnosed": r["dg"]["top"]["cause"],
               "action": r["chosen"]["action"], "best_action": r["best"], "predicted_yield": r["chosen"]["predicted"]["yield"],
               "actual_yield": r["truth"][r["chosen"]["action"]]["yield"], "optimal": r["optimal"]} for r in rows[::step][:n_cases]]
-    return {"changes": changes, "flagged": sum(c["flag"] for c in changes), "cases": cases}
+    return {"changes": changes, "flagged": sum(c["flag"] for c in changes), "cases": cases,
+            "remaining": [w for w in result.get("remaining_wrong", []) if w["root"]]}
 
 
 def run_id(result: dict) -> str:
     import hashlib
-    return hashlib.sha256(json.dumps(result["params"], sort_keys=True).encode()).hexdigest()[:12]
+    learned = {k: result.get(k) for k in ("params", "rules", "min_p", "spike_mad")}
+    return hashlib.sha256(json.dumps(learned, sort_keys=True).encode()).hexdigest()[:12]
 
 
 # ---- golden data + model settings ------------------------------------------------------------------
@@ -219,8 +443,9 @@ def save(kb: dict, job: dict, result: dict, kb_version: str) -> dict:
     if rv.get("decision") != "approve" or rv.get("run_id") != run_id(result):
         raise PermissionError("An expert must review and approve this training run before it is saved.")
     GOLDEN.mkdir(parents=True, exist_ok=True)
-    kbt = _with(kb, result["params"], kb.get("policy"))
-    rows = _run(_cases(VAL_SEED0, N_VAL), kbt)
+    m = result_model(result)
+    kbt = _with(kb_of(kb, m), None, kb.get("policy"))
+    rows = _run(_cases(VAL_SEED0, N_VAL, m["spike_mad"]), kbt)
     golden = [{"incident": r["inc"]["id"], "seed": r["inc"]["seed"], "true_cause": r["inc"]["truth"]["cause"],
                "best_action": r["best"], "approved_answer": {"cause": r["dg"]["top"]["cause"], "action": r["chosen"]["action"],
                                                              "predicted_yield": r["chosen"]["predicted"]["yield"]},
@@ -228,10 +453,12 @@ def save(kb: dict, job: dict, result: dict, kb_version: str) -> dict:
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     settings = {"saved_at": stamp, "knowledge_version": kb_version, "role": job.get("role"), "run_id": rv["run_id"],
                 "approved_by": rv.get("reviewer"), "approved_at": rv.get("at"), "review_comment": rv.get("comment", ""),
-                "process_model": result["process_model"], "train_mse": [it["train_mse"] for it in result["iterations"]],
+                "process_model": result["process_model"], "rules": result["rules"], "proposal_min_p": result["min_p"],
+                "readiness": {"spike_mad": result["spike_mad"]}, "rule_changes": result.get("rule_changes", []),
+                "train_wrong": result["iterations"][result.get("kept_iteration", -1)].get("train_wrong"), "train_mse": [it["train_mse"] for it in result["iterations"]],
                 "policy": kb.get("policy", DEFAULT_POLICY),
                 "validation_kpis": result["iterations"][-1]["validation"], "gates": result["iterations"][-1]["gates"],
-                "iterations": len(result["iterations"]) - 1, "golden_cases": len(golden)}
+                "iterations": result.get("kept_iteration", len(result["iterations"]) - 1), "golden_cases": len(golden)}
     (GOLDEN / "golden_set.json").write_text(json.dumps(golden, indent=1))
     (DATA / "model_settings.json").write_text(json.dumps(settings, indent=1))
     hist = DATA / "model_history.json"
@@ -279,7 +506,7 @@ def rlhf_update(kb: dict, job: dict, prefs: list[dict], lr: float = 0.002, epoch
     agree_before = sum(score(p["preferred_feat"], old) <= score(p["other_feat"], old) for p in usable)
     agree_after = sum(score(p["preferred_feat"], pol) <= score(p["other_feat"], pol) for p in usable)
     k2 = dict(kb, policy=pol)
-    val = measure(_run(_cases(VAL_SEED0, N_VAL), k2))
+    val = measure(_run(_cases(VAL_SEED0, N_VAL, _spike(k2)), k2))
     g = gates(job, val)
     ok = all(x["pass"] for x in g)
     if pol == old:

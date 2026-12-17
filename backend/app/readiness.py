@@ -11,12 +11,14 @@ from statistics import mean, pstdev
 
 from .fab import N_SAMPLES, SENSORS
 
+SPIKE_MAD = 25.0  # a reading this many median-absolute-deviations from the median is a spike (learnable)
+
 
 def _present(s):
     return [v for v in s if v is not None]
 
 
-def _sensor_report(sid: str, s: list) -> dict:
+def _sensor_report(sid: str, s: list, spike_mad: float = SPIKE_MAD) -> dict:
     label, source, unit, period = SENSORS[sid]
     expected = len(range(0, N_SAMPLES, period))
     vals = _present(s)
@@ -30,7 +32,7 @@ def _sensor_report(sid: str, s: list) -> dict:
     if len(vals) >= 6:
         med = sorted(vals)[len(vals) // 2]
         mad = sorted(abs(v - med) for v in vals)[len(vals) // 2] or 0.05
-        spikes = [v for v in vals if abs(v - med) / mad > 25]
+        spikes = [v for v in vals if abs(v - med) / mad > spike_mad]
         if spikes:
             issues.append(f"{len(spikes)} implausible spike(s) ignored")
     status = "ok"
@@ -42,14 +44,14 @@ def _sensor_report(sid: str, s: list) -> dict:
             "present": len(vals), "completeness": round(completeness, 3), "status": status, "issues": issues}
 
 
-def _clean(s: list) -> list:
+def _clean(s: list, spike_mad: float = SPIKE_MAD) -> list:
     """Drop spikes, keep the time position (None)."""
     vals = _present(s)
     if len(vals) < 6:
         return s
     med = sorted(vals)[len(vals) // 2]
     mad = sorted(abs(v - med) for v in vals)[len(vals) // 2] or 0.05
-    return [None if v is None or abs(v - med) / mad > 25 else v for v in s]
+    return [None if v is None or abs(v - med) / mad > spike_mad else v for v in s]
 
 
 def _recent_mean(s: list, n: int = 12, min_pts: int = 3):
@@ -80,12 +82,12 @@ def wafer_features(cells: list[dict]) -> dict:
             "zones": {k: round(v, 3) for k, v in z.items()}}
 
 
-def assess(observed: dict) -> dict:
+def assess(observed: dict, spike_mad: float = SPIKE_MAD) -> dict:
     sensors = observed["sensors"]
-    reports = {sid: _sensor_report(sid, s) for sid, s in sensors.items()}
+    reports = {sid: _sensor_report(sid, s, spike_mad) for sid, s in sensors.items()}
     expected = sum(r["expected"] for r in reports.values())
     present = sum(r["present"] for r in reports.values())
-    usable = {sid: (None if reports[sid]["status"] == "failed" else _clean(s)) for sid, s in sensors.items()}
+    usable = {sid: (None if reports[sid]["status"] == "failed" else _clean(s, spike_mad)) for sid, s in sensors.items()}
 
     def m(sid, n=12, min_pts=3):
         s = usable[sid]

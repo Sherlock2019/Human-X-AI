@@ -23,6 +23,7 @@ CAUSE_LABEL = {"calibration_drift": "Temperature calibration drift", "rf_degrada
                "chamber_contamination": "Chamber contamination", "mfc_fault": "Gas flow (MFC) fault",
                "incoming_material": "Incoming material defect"}
 PRIOR = 0.05
+MIN_P = 0.10  # a cause at least this plausible gets its first-line action proposed (learnable)
 
 
 def _check(cond: dict, features: dict):
@@ -143,10 +144,10 @@ def diagnose(readiness: dict, kb: dict, use_dana: bool = True, core: dict | None
             + ("Diagnosis requires independent validation." if needs_validation else "Diagnosis is consistent."))
     return {"engine": engine, "ranked": ranked, "top": top, "confidence": confidence, "fired": fired,
             "unknown": unknown, "needs_validation": needs_validation, "cautions": reasons, "text": text,
-            "proposed": propose_actions(ranked, kb)}
+            "proposed": propose_actions(ranked, kb, kb.get("proposal_min_p", MIN_P))}
 
 
-def propose_actions(ranked: list[dict], kb: dict, min_p: float = 0.10) -> list[dict]:
+def propose_actions(ranked: list[dict], kb: dict, min_p: float = MIN_P) -> list[dict]:
     """Dana proposes candidate actions: the expert's first-line action for every plausible cause
     (p >= min_p), plus the generic options of the expert's library (not tied to one cause)."""
     plausible = {r["cause"]: r["p"] for r in ranked if r["p"] >= min_p}

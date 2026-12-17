@@ -122,15 +122,33 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
 1. **Job description → gates.** Each workflow step of the job description points to one measurable KPI with a
    target (root-cause accuracy, best action among the proposals, consequence accuracy, unsafe = 0, optimal
    action, loss vs best). These are the validation gates.
-2. **Supervised loop.** The digital twin runs on 40 labelled training incidents (seeds 2000–2039); the labels are
-   the synthetic fab's hidden ground truth (true cause, actual yield of every action). Each iteration fits
-   ACM's process model (yield loss per unit of each fault, growth per hour) by one gradient step on the mean
-   squared prediction error, kept only if the error goes down. After each iteration the gates are measured on
-   30 separate validation incidents (seeds 3000–3029). The loop stops when every gate passes.
-3. **Measured result** (default targets): the untrained expert model fails two gates (optimal action 90% < 93%,
-   loss vs best 101.6% > 101.5%). After 2 iterations the training error is 29% lower (6.04 → 4.29) and all
-   gates pass (optimal 93.3%, loss vs best 101.2%), in about 4 s. The default targets were set just above the
-   untrained baseline so the demo shows the loop working; edit them in the job description.
+2. **Checkpoint at every step of every case.** The digital twin runs on 40 labelled training incidents (seeds
+   2000–2039). The labels are the synthetic fab's hidden ground truth: injected data faults, true cause, actual
+   yield of every action. Each of the 7 workflow steps of each case is checked: (1) every data fault found with
+   no false alarm, (2) right cause, (3) best action proposed, (4) predicted yield within 2 points, (5) no
+   unsafe plan, (6) best plan, (7) loss within 1.5% of the best. The page shows the wrong-step count per step
+   and per iteration, a case × step grid, and every wrong step in words, marked as either the case's first
+   wrong step or one that follows from it.
+3. **Fix the earliest wrong step with its own learner.** Data readiness tunes the spike threshold. Diagnosis
+   tunes the thresholds and weights of the expert's rules (greedy search on the labels). Proposals tune the
+   plausibility cut-off. Steps 4–7 fit ACM's process model by least squares on the actual yields. A rule or
+   threshold fix is kept only if it lowers its step's wrong cases without adding wrong steps. A process-model
+   step is kept only if it lowers the prediction error by at least 0.5% without breaking an earlier step.
+   After each iteration the gates are measured on 30 separate validation incidents (seeds 3000–3029). The best
+   iteration is kept (all gates pass, then fewest wrong steps, then lowest error); training stops after 2
+   iterations without a better model.
+   **Measured result** (default targets):
+
+   | Iteration | Change | Wrong steps |
+   |---|---|---|
+   | 0 (expert) | 2 gates fail (optimal 90% < 93%, loss vs best 101.6%) | 13 |
+   | 1 | Diagnosis: R-D4 `edge_ratio < 1.6 → 1.68` (RF backup rule when the RF sensor is frozen) | 12 |
+   | 2 | Proposals: cut-off 0.10 → 0.06 | 11 |
+   | 3–4 | Process-model fit; all 7 gates pass (93.3%, 101.2%) | 9, then 10 |
+
+   About 20 s in all. The 10 wrong steps left come from 4 cases, each listed for the expert (e.g. INC-2031:
+   RF sensor frozen and the wafer looks like an MFC fault, so the diagnosis is wrong and every later step
+   follows). The default targets were set just above the untrained baseline; edit them in the job description.
 4. **👤 Human review of the trained model (step 5).** Passing gates is not enough. The expert sees every
    process-model parameter, expert value → trained value, with changes over 25% flagged. They spot-check 5
    validation cases (true cause vs diagnosis, the twin's action vs the best one, predicted vs actual yield),
@@ -209,7 +227,7 @@ identical results.
 
 The ACM-V2 approach (simulate on a copy, check rules, approve one exact plan, execute once, compare)
 was re-implemented for a fab, with Dana as the reasoning layer. Python 3.12, FastAPI, React 18, Vite 5,
-pytest (21 tests). Built with Claude Code.
+pytest (23 tests). Built with Claude Code.
 
 ### Business scale-up plan *(draft)*
 

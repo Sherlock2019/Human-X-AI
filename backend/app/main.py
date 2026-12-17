@@ -42,7 +42,7 @@ def view() -> dict:
         kb = store.approved()
         key = (inc["id"], inc["seed"], acm.kb_version(kb))
         if key not in _cache:
-            rd = readiness.assess(inc["observed"])
+            rd = readiness.assess(inc["observed"], (kb.get("readiness") or {}).get("spike_mad", readiness.SPIKE_MAD))
             dg = diagnosis.diagnose(rd, kb)
             cmp = acm.compare(rd["features"], dg, kb)
             for o in cmp["options"]:
@@ -276,8 +276,8 @@ def training_state():
 @app.post("/api/training/run")
 def training_run():
     kb = store.approved()
-    # always start from the expert's process model as written (not from an earlier trained one)
-    kb0 = dict(kb, process_model=store.kb["process_model"])
+    # always start from the expert's knowledge as written (not from an earlier trained model)
+    kb0 = store.approved(trained=False)
     res = training.train(kb0, store.job())
     res["kb_version"] = acm.kb_version(kb)
     res["run_id"] = training.run_id(res)
@@ -295,12 +295,15 @@ def training_save():
     res = json.loads(LAST_TRAIN.read_text())
     if not res.get("passed"):
         raise HTTPException(409, "Every validation gate must pass before the model can be saved.")
+    if "rules" not in res:
+        raise HTTPException(409, "This run was made by an older training version: run the training again.")
     kb = store.approved()
     try:
         settings = training.save(dict(kb, process_model=res["process_model"]), store.job(), res, acm.kb_version(kb))
     except PermissionError as e:
         raise HTTPException(409, str(e)) from None
-    store.kb["trained"] = {"process_model": res["process_model"], "saved_at": settings["saved_at"]}
+    store.kb["trained"] = {"process_model": res["process_model"], "rules": res["rules"], "proposal_min_p": res["min_p"],
+                          "readiness": {"spike_mad": res["spike_mad"]}, "saved_at": settings["saved_at"]}
     store.save()
     _cache.clear()
     _eval_cache.clear()

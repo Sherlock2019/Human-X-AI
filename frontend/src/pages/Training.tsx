@@ -19,7 +19,10 @@ export default function Training({ onChange }: { onChange: () => void }) {
     return api(path, body).then((r) => { setS(r); if (r.result) setRl(r.result); onChange(); }).catch((e) => setErr(e.message)).finally(() => setBusy(""));
   };
   if (!s) return <div className="card">{err || "Loading…"}</div>;
-  const last = s.last, its: Any[] = last?.iterations ?? [], fin = its[its.length - 1];
+  const last = s.last, its: Any[] = last?.iterations ?? [];
+  const fin = its[last?.kept_iteration ?? its.length - 1];
+  const checks: Any[] = last?.checks ?? [];
+  const hasCk = !!(its[0]?.train_wrong && checks.length);
   const gatesOf = (it: Any) => it.gates as Any[];
   const maxMse = Math.max(...its.map((i) => i.train_mse), 1);
   const saved = s.saved?.settings;
@@ -33,18 +36,18 @@ export default function Training({ onChange }: { onChange: () => void }) {
     <div className="grid">
       <section className="card span2">
         <h1>Train &amp; validate the digital twin</h1>
-        <p className="muted">Supervised learning on labelled cases, with one validation gate per workflow step of the job description ({s.job.role}). The loop runs the digital twin again and again until every gate passes. A person then reviews the trained model; only after their approval can it be saved as golden data and model settings. After that, people's preferences between plans tune the decision policy (RLHF-style), and a person approves each policy change before it goes live.</p>
+        <p className="muted">Supervised learning on labelled cases for the job description ({s.job.role}). Every iteration checks <b>each workflow step of each training case</b> against the ground truth (a checkpoint), then fixes the earliest step that is still wrong with that step's own learner, and re-checks everything. Each step's KPI is then gated on separate validation cases. A person reviews the trained model and what is still wrong; only after their approval can it be saved as golden data and model settings. After that, people's preferences between plans tune the decision policy (RLHF-style), and a person approves each policy change before it goes live.</p>
         <div className="loop-flow" style={{ marginTop: 10 }}>
           <b className="human">👤 0 Expert approves the job description &amp; KPIs</b>→
-          <b>1 Run the twin on 40 training cases</b>→<b>2 Measure each step's KPI on 30 validation cases</b>→<b>3 Gate: all targets met?</b>→
-          <span>no → <b>4 Fit ACM's process model to the labels</b> → back to 1</span>→
-          <span>yes → <b className="human">👤 5 Human review: expert checks and approves the trained model</b></span>→<b>6 Save golden data + model settings</b>→
+          <b>1 Run the twin on 40 training cases</b>→<b>2 Checkpoint every step of every case vs the labels</b>→<b>3 Fix the earliest wrong step with its learner</b>→
+          <b>4 Gate each step's KPI on 30 validation cases</b>→<span>wrong steps left that a learner can fix → back to 1</span>→
+          <span>done → <b className="human">👤 5 Human review: expert checks and approves the trained model</b></span>→<b>6 Save golden data + model settings</b>→
           <b>7 RLHF: learn from human preferences</b>→<b className="human">👤 8 Human review: approve the policy change</b>
         </div>
         <p className="tiny muted" style={{ marginTop: 6 }}>👤 = human review step. Step 0 is the job description on “Create your digital twin expert”{s.expert?.name ? ` (expert: ${s.expert.name})` : ""}.</p>
-        <p className="tiny muted" style={{ marginTop: 8 }}>Labels = the synthetic fab's hidden ground truth (true cause, actual yield of every action). Training seeds 2000–2039 and validation seeds 3000–3029 never overlap. Dana's rules run in their Python mirror here for speed (a test checks they give the same results as the Dana runtime).</p>
+        <p className="tiny muted" style={{ marginTop: 8 }}>Labels = the synthetic fab's hidden ground truth (injected data faults, true cause, actual yield of every action). Learners: data readiness → spike threshold · diagnosis → thresholds and weights of the expert's rules · proposals → plausibility cut-off · consequences, safety, best plan, delivery → ACM's process model (least squares). A fix is kept only if it lowers its step's wrong cases without breaking an earlier step; the best iteration is kept (early stopping). Training seeds 2000–2039 and validation seeds 3000–3029 never overlap. Dana's rules run in their Python mirror here for speed (a test checks they give the same results as the Dana runtime).</p>
         <div className="row gap" style={{ marginTop: 12 }}>
-          <button className="primary" disabled={!!busy} onClick={() => call("/training/run", "Training: running the digital twin and fitting ACM until the gates pass (about 20 s)…")}>▶ Start supervised training</button>
+          <button className="primary" disabled={!!busy} onClick={() => call("/training/run", "Training: checking every step of every case and fixing the wrong steps (about 30 s)…")}>▶ Start supervised training</button>
           <button className="primary" disabled={!!busy || !last?.passed || !approved} onClick={() => call("/training/save", "Saving golden data and model settings…")}>💾 Save to golden data &amp; model settings</button>
           {last && !last.passed && <span className="badge bad">Gates not all reached: save is locked</span>}
           {last?.passed && !approved && <span className="badge warn">Waiting for the human review (step 5): save is locked</span>}
@@ -53,11 +56,58 @@ export default function Training({ onChange }: { onChange: () => void }) {
         {err && <div className="note bad" style={{ marginTop: 10 }}>{err}</div>}
       </section>
 
-      {last && (
+      {last && !hasCk && <section className="card span2"><div className="note warn">This result comes from the previous training version (no per-step checkpoints). Press “Start supervised training” to run the checkpoint training.</div></section>}
+
+      {last && hasCk && (
         <>
           <section className="card span2">
+            <div className="row between"><h2>Checkpoints: wrong steps on the 40 training cases</h2>
+              <span className={`gate ${fin.wrong_total === 0 ? "pass" : "fail"}`}>{its[0].wrong_total} → {fin.wrong_total} wrong step(s) · iteration {fin.iteration} kept</span></div>
+            <p className="muted small">Each cell: how many training cases are wrong at that workflow step (✓ = none). Each iteration fixes the earliest step that a learner can still fix, then every step of every case is checked again.</p>
+            <table className="t ck">
+              <thead><tr><th>Workflow step (checkpoint)</th>{its.map((i) => <th key={i.iteration} className={i.iteration === fin.iteration ? "kept" : ""}>Iter {i.iteration}{i.iteration === 0 ? " (expert)" : ""}{i.iteration === fin.iteration ? " ★" : ""}</th>)}</tr></thead>
+              <tbody>
+                {checks.map((c: Any) => (
+                  <tr key={c.key}><td><b>{c.label}</b></td>
+                    {its.map((i) => { const n = i.train_wrong[c.key]; const fixed = i.fix && i.fix.steps.includes(c.label);
+                      return <td key={i.iteration} className={`${n ? "fail" : "pass"} ${fixed ? "fixed" : ""} ${i.iteration === fin.iteration ? "kept" : ""}`}>{n ? `✕ ${n}` : "✓"}</td>; })}
+                  </tr>
+                ))}
+                <tr className="total"><td><b>All steps</b></td>{its.map((i) => <td key={i.iteration} className={i.iteration === fin.iteration ? "kept" : ""}><b>{i.wrong_total}</b></td>)}</tr>
+                <tr><td className="muted">Fix applied before this check</td>{its.map((i) => <td key={i.iteration} className={`tiny ${i.iteration === fin.iteration ? "kept" : ""}`}>{i.fix ? <><b>{i.fix.learner.split(":")[0]}</b><br />{i.fix.what}<br /><span className="muted">{i.fix.steps.length > 1 ? "steps 4–7" : i.fix.steps[0]}: {i.fix.wrong_before} → {i.fix.wrong_after} wrong</span></> : <span className="muted">{i.iteration === 0 ? "expert's knowledge as written" : "—"}</span>}</td>)}</tr>
+              </tbody>
+            </table>
+            <p className="tiny muted">{its[its.length - 1].note ?? ""} ★ = the iteration kept (all gates pass first, then fewest wrong steps, then lowest prediction error).</p>
+          </section>
+
+          <section className="card span2">
+            <h2>Every case, every step: before and after training</h2>
+            <div className="two">
+              {[its[0], fin].map((it: Any, k: number) => (
+                <div key={k}>
+                  <h3>{k === 0 ? "Iteration 0 · expert's knowledge" : `Iteration ${it.iteration} · trained`} · {it.wrong_total} wrong</h3>
+                  <div className="ck-grid" style={{ gridTemplateColumns: `90px repeat(${it.grid.length}, 1fr)` }}>
+                    {checks.map((c: Any, si: number) => [
+                      <span key={c.key} className="ck-lbl">{si + 1} {c.label.split(" ")[0]}{c.label.includes("(ACM)") ? " cons." : c.label.includes("root") ? " cause" : ""}</span>,
+                      ...it.grid.map((g: Any) => <i key={c.key + g.case} className={g.ok[si] ? "ok" : g.first_wrong === si ? "root" : "bad"} title={`${g.case} (${g.cause}) · ${c.label}: ${g.ok[si] ? "right" : "wrong"}`} />),
+                    ])}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="tiny muted"><i className="ck-key ok" /> right · <i className="ck-key root" /> first wrong step of the case · <i className="ck-key bad" /> wrong after an earlier wrong step. One column per training case (hover for its id and true cause).</p>
+            <h3>Still wrong after training ({fin.wrong.length}) · shown to the expert in the review</h3>
+            <table className="t small">
+              <thead><tr><th>Case</th><th>Step</th><th>What went wrong</th><th>Why</th></tr></thead>
+              <tbody>{(fin.wrong as Any[]).map((w, i) => (
+                <tr key={i}><td className="mono">{w.case}</td><td>{w.step}</td><td>{w.why}</td><td className="muted">{w.root ? <b className="bad-t">first wrong step</b> : `follows from: ${w.after}`}</td></tr>
+              ))}</tbody>
+            </table>
+          </section>
+
+          <section className="card span2">
             <div className="row between"><h2>Validation gates per workflow step</h2>
-              <span className={`gate ${last.passed ? "pass" : "fail"}`}>{last.passed ? `✓ All gates pass after ${its.length - 1} training iteration(s)` : `✕ Not reached after ${its.length - 1} iteration(s)`}</span></div>
+              <span className={`gate ${last.passed ? "pass" : "fail"}`}>{last.passed ? `✓ All gates pass · iteration ${fin.iteration} kept` : `✕ Not reached after ${its.length - 1} iteration(s)`}</span></div>
             <table className="t">
               <thead><tr><th>Workflow step</th><th>KPI</th><th>Target</th>{its.map((i) => <th key={i.iteration}>Iter {i.iteration}{i.iteration === 0 ? " (untrained)" : ""}</th>)}</tr></thead>
               <tbody>
@@ -69,22 +119,24 @@ export default function Training({ onChange }: { onChange: () => void }) {
                 ))}
               </tbody>
             </table>
-            <p className="tiny muted">Measured on the 30 validation cases, which are never used for fitting. {fin?.note ?? ""}</p>
+            <p className="tiny muted">Measured on the 30 validation cases, which are never used for fitting.</p>
           </section>
 
           <section className="card">
             <h2>Training error (supervised fit)</h2>
             <p className="muted small">Mean squared error between ACM's predicted yield and the actual yield of every proposed action, on the 40 training cases.</p>
             <div className="mse-bars">{its.map((i) => <div key={i.iteration} style={{ height: `${(i.train_mse / maxMse) * 100}%` }} title={`iteration ${i.iteration}`}><span>{i.train_mse}</span></div>)}</div>
-            <div className="muted tiny">iteration 0 → {its.length - 1} · {last.seconds} s · error {its[0].train_mse} → {fin.train_mse} ({Math.round((1 - fin.train_mse / its[0].train_mse) * 100)}% lower)</div>
+            <div className="muted tiny">iteration 0 → {its.length - 1} ({fin.iteration} kept) · {last.seconds} s · error {its[0].train_mse} → {fin.train_mse} ({Math.round((1 - fin.train_mse / its[0].train_mse) * 100)}% lower)</div>
           </section>
 
           <section className="card">
             <h2>What the model learned</h2>
-            <p className="muted small">ACM's process model: yield lost per unit of each fault, and how fast each fault grows per hour. Expert values (iteration 0) → trained.</p>
+            <p className="muted small">Changes to the expert's rules and settings, then ACM's process model (yield lost per unit of each fault, growth per hour). Expert value → trained.</p>
             <table className="t small">
               <thead><tr><th>Parameter</th><th>Expert</th><th>Trained</th></tr></thead>
-              <tbody>{Object.keys(fin.params).map((p) => (
+              <tbody>{(last.rule_changes as Any[] ?? []).map((c) => (
+                <tr key={c.param} className="learned-rule"><td className="mono">{c.param}</td><td>{c.expert}</td><td><b>{c.trained}</b></td></tr>
+              ))}{Object.keys(fin.params).map((p) => (
                 <tr key={p}><td className="mono">{p.startsWith("y_") ? `yield loss / unit · ${p.slice(2)}` : `growth / h · ${p.slice(2)}`}</td><td>{its[0].params[p]}</td><td><b>{fin.params[p]}</b></td></tr>
               ))}</tbody>
             </table>
@@ -122,7 +174,16 @@ export default function Training({ onChange }: { onChange: () => void }) {
                   </table>
                 </div>
               </div>
-              <h3>3 · Decision</h3>
+              {pack.remaining && (
+                <>
+                  <h3>3 · Cases the twin still gets wrong ({pack.remaining.length})</h3>
+                  {!pack.remaining.length ? <p className="small">None: every step of every training case is right.</p> : (
+                    <ul className="small">{(pack.remaining as Any[]).map((w, i) => <li key={i}><span className="mono">{w.case}</span> · first wrong at <b>{w.step}</b>: {w.why}</li>)}</ul>
+                  )}
+                  <p className="tiny muted">No learner could fix these without breaking an earlier step. Decide whether they are acceptable, or add a rule in “Create your digital twin expert” and train again.</p>
+                </>
+              )}
+              <h3>{pack.remaining ? "4" : "3"} · Decision</h3>
               <div className="row gap wrap">
                 <input value={reviewer} onChange={(e) => setReviewer(e.target.value)} placeholder="Reviewer name" style={{ width: 200 }} />
                 <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Comment (why you approve or reject)" style={{ flex: 1, minWidth: 240 }} />
