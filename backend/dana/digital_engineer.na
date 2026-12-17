@@ -1,0 +1,60 @@
+# HumanXai · Dana program of the etch digital engineer (Fab 01 · Line 03 · ETCH-07)
+#
+# Root-cause reasoning from APPROVED expert rules only (captured in the Knowledge Capture Studio).
+# Purely symbolic: no LLM call, so every conclusion cites the rule that produced it, and a rule whose
+# data is missing is reported as UNKNOWN instead of being guessed.
+# Input (added by run_dana.py): CASES = list of feature dicts (missing features are absent), RULES.
+# Output: one {scores, fired, unknown} per case. Python mirror: app/diagnosis.py::diagnose_py.
+
+agent_blueprint EtchDigitalEngineer:
+    name: str = "EtchDigitalEngineer"
+    description: str = "Plasma-etch domain expert: diagnoses yield loss from expert rules"
+
+def check_condition(cond: dict, features: dict) -> str:
+    name = cond["feature"]
+    if name not in features:
+        return "unknown"
+    v = features[name]
+    op = cond["op"]
+    x = cond["value"]
+    if op == "abs>" or op == "abs<=":
+        if v < 0:
+            v = -v
+    if op == ">" or op == "abs>":
+        if v > x:
+            return "true"
+        return "false"
+    if op == "<":
+        if v < x:
+            return "true"
+        return "false"
+    if op == ">=":
+        if v >= x:
+            return "true"
+        return "false"
+    if v <= x:
+        return "true"
+    return "false"
+
+def diagnose(self: EtchDigitalEngineer, features: dict, rules: list) -> dict:
+    scores = {"calibration_drift": 0.05, "rf_degradation": 0.05, "chamber_contamination": 0.05, "mfc_fault": 0.05, "incoming_material": 0.05}
+    fired = []
+    unknown = []
+    for rule in rules:
+        n_false = 0
+        n_unknown = 0
+        for cond in rule["when"]:
+            state = check_condition(cond, features)
+            if state == "false":
+                n_false = n_false + 1
+            if state == "unknown":
+                n_unknown = n_unknown + 1
+        if n_false == 0:
+            if n_unknown > 0:
+                unknown.append(rule["id"])
+            else:
+                scores[rule["cause"]] = scores[rule["cause"]] + rule["weight"]
+                fired.append(rule["id"])
+    return {"scores": scores, "fired": fired, "unknown": unknown}
+
+engineer = EtchDigitalEngineer()

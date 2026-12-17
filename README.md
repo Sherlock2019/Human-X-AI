@@ -1,0 +1,206 @@
+# HumanXai · Dana Industrial Digital Engineer
+
+**From human expertise to intelligent decisions and predicted consequences.**
+
+An AI digital engineer for a semiconductor fab. It learns from a senior engineer, diagnoses yield
+problems even when sensor data is missing or contradictory, and **simulates the consequences of every
+corrective action before anyone acts**. It is built on Aitomatic's **Dana** framework (the reasoning core
+is a real `.na` program run by the Dana runtime) and the **ACM, Action-Consequence Model** (from
+[ACM-V2](https://github.com/Sherlock2019/ACM)).
+
+> Proof of concept. Every measurement, prediction and dollar figure is **synthetic**. This is not a
+> product of Aitomatic and is not endorsed by them.
+
+© 2026 Dzoan Nguyen Tran. All rights reserved. See [LICENSE](LICENSE).
+
+**Quick start:** `./start.sh`, then open http://127.0.0.1:9350 (details in [Quickstart](#quickstart)).
+
+---
+
+## 1 · The problem to be solved
+
+A fab line's yield drops from 98% to 82%. Every hour of hesitation scraps wafers; every unnecessary stop
+costs production. Today:
+
+- **Expertise retires.** The engineer who "just knows" that an edge-ring pattern plus a probe/controller
+  disagreement means calibration drift has 30 years of experience. That knowledge is not written anywhere.
+- **Plant data is never clean.** Sensors drop readings, freeze, spike, and two systems report different
+  temperatures for the same chamber.
+- **Generic AI agents answer, they don't foresee.** An LLM says what the documentation says. It does not
+  predict what an action will do to yield, cost and downtime. It guesses when data is missing, and it
+  happily suggests unsafe shortcuts.
+
+### Same incident, two answers
+
+*Synthetic demo incident INC-DEMO (Fab 01 · Line 03 · ETCH-07). The "generic AI" answers are the
+typical behaviour of a generic assistant, encoded as the scripted stand-in used in the evaluation; they
+are not a recorded LLM session.*
+
+| Question | Generic AI agent | HumanXai (Dana + ACM) |
+|---|---|---|
+| Why did yield drop to 82%? | "Most often chamber contamination: clean the chamber." | **Temperature calibration drift (87%)**. Rules R-D1 (edge-ring defects) and R-D2 (probe vs controller disagree by +3.7 °C → trust the probe) fired. |
+| Can we trust it with missing data? | Uses whatever data is there, without saying what is missing. | Data completeness is 91%: the controller thermocouple has 19 of 48 readings missing and the two sources disagree. A rule whose data is missing is reported as **unknown**, never as a pass. |
+| What should we do? | "Adjust the temperature setpoint to compensate." | Setpoint change **blocked** (SC-1, no engineering change). Continuing is **blocked** too (SC-2, predicted 82.6% < 85% scrap limit). **Controlled recalibration**: predicted 94.4% yield, $6,824 loss, 20 min downtime, $16,338 saved vs continuing. |
+| What happens after? | Nothing is checked. | The approved plan is executed once in the simulated fab. Actual yield 94.7% vs predicted 94.4% → **MATCH**. The consequence model is recalibrated. |
+
+## 2 · The solution
+
+A **digital engineer** with four parts:
+
+| Part | What it does | Where |
+|---|---|---|
+| **Knowledge Capture Studio** | Interviews the expert with 6 questions and turns the answers into diagnostic rules, causal relationships, actions, safety constraints, consequence models and evaluation criteria. **The expert approves each item before Dana may use it.** | `backend/app/knowledge.py`, UI *Knowledge Capture Studio* |
+| **Data Readiness Agent** | Finds missing, frozen, spiking and conflicting sensor data, scores completeness and trust, and turns raw data into features (unknown stays unknown). | `backend/app/readiness.py` |
+| **Dana digital engineer** | Root-cause reasoning from approved expert rules. A pure symbolic Dana program, so every conclusion cites its rule. | `backend/dana/digital_engineer.na` |
+| **ACM consequence engine** | Simulates every action over the shift on a copy of the estimated chamber state. It predicts yield, loss, downtime, risk and confidence, checks engineering constraints, recommends the cheapest safe action, binds human approval to one exact plan, executes it once, compares predicted with actual and learns. | `backend/app/acm.py` |
+
+Plus a **Control Center** (what a plant manager or CEO watches) and an **Evaluation** dashboard that
+scores three approaches on the same reproducible incidents.
+
+**What it is not:** not a RAG chatbot, not connected to a real fab, not a trained model.
+
+## 3 · For who
+
+| User | Uses it to | |
+|---|---|---|
+| Fab / process engineers on shift | Get a diagnosis they can verify and a simulated comparison of actions before touching the tool | |
+| Senior experts near retirement | Pass on 30 years of judgement as reviewable knowledge, not as a document nobody reads | |
+| Plant managers, CEOs | See the whole decision (data → cause → options → consequences → approval → result) in one screen | |
+| Industrial AI vendors (e.g. Aitomatic and its partners) | Show customers consequence-aware domain-expert agents, a differentiator against generic AI platforms | *target users are a draft hypothesis* |
+
+## 4 · How
+
+### Architecture
+
+```
+Synthetic fab (fab.py)        equipment · sensors · lots · wafer maps · HIDDEN ground truth
+        │ observations only
+Data Readiness Agent          missing · frozen · spikes · conflicting sources → features + trust
+        │
+Dana digital engineer         digital_engineer.na (Dana runtime) ← approved expert rules
+        │ ranked causes, evidence, unknowns, confidence
+ACM consequence engine        per action: copy state → expert consequence model → simulate 8 h shift
+        │ yield · loss · downtime · risk · confidence · constraint checks · recommendation
+Human approval                bound to one exact plan (hash of action + prediction + knowledge version)
+        │ execute once (in simulation)
+Measure & learn               predicted vs actual, expert criteria, calibration of the consequence model
+```
+
+### Workflow in the demo
+
+1. **Control Center** loads incident INC-DEMO: yield 82.5%, completeness 91%, the anomaly badge.
+2. The Data Readiness Agent shows the gaps and the +3.7 °C disagreement between the probe and the controller.
+3. Dana diagnoses calibration drift and cites rules R-D1 and R-D2.
+4. ACM compares 8 actions. Unsafe ones are blocked, with the constraint that blocks them.
+5. You approve the recommended plan, then execute it once and see predicted vs actual, plus what was learned.
+6. Three live questions: *Why did yield drop? Can we trust the diagnosis? What if we continue?*
+7. **Knowledge Capture Studio**: fill in the sample interview, extract it, approve a few items, and watch
+   the Control Center change. For example, the new constraint "never continue when probe and controller
+   disagree by more than 3 °C" adds a block.
+8. **Evaluation**: 60 seeded incidents, three approaches, scores computed against the ground truth.
+
+### Evaluation (computed, 60 seeded incidents, seeds 1000–1059)
+
+| KPI | Generic AI (stand-in) | Dana | Dana + ACM |
+|---|---|---|---|
+| Root-cause accuracy | 58% | 100% | 100% |
+| Engineering constraint compliance | 82% | 100% | 100% |
+| Consequence prediction accuracy (±2 pts) | 3% | 90% | 95% |
+| Optimal action selection | 42% | 90% | 97% |
+| Unsafe recommendations | 18% | 0% | 0% |
+| Average actual loss / incident (oracle $7,891) | $13,415 | $8,188 | $7,944 |
+
+Read these honestly. The synthetic world is simpler than a real fab, so Dana alone already scores high.
+The generic column is a scripted stand-in, not an LLM. ACM's process model is deliberately different
+from the ground truth, which is why it misses 5% of consequence predictions. The value of the PoC is the
+method: a reproducible test set, a hidden ground truth, and scores anyone can recompute (`./start.sh test`,
+or the Evaluation page).
+
+### Where things are defined
+
+| What | File |
+|---|---|
+| Plant physics, economics (8 h shift, 25 wafers/h, $750 per scrapped wafer, $150 lost margin per wafer), incidents | `backend/app/fab.py` |
+| Seed expert knowledge: ontology, 9 rules, 8 actions, 3 constraints, consequence models, process model, criteria | `backend/knowledge/seed.json` (live copy: `backend/data/knowledge.json`) |
+| Dana program + bridge (batch runs through `DanaSandbox`) | `backend/dana/digital_engineer.na`, `backend/dana/run_dana.py`, `backend/app/diagnosis.py` |
+| ACM engine, approval hash, observation, learning | `backend/app/acm.py` |
+| Evaluation and the generic stand-in | `backend/app/evaluation.py` |
+| API (FastAPI) and UI (React + TypeScript + Vite) | `backend/app/main.py`, `frontend/src/` |
+
+**Dana integration.** Dana 0.6.0.3.post3 is installed in its own venv (`./start.sh dana`). The app calls the
+`.na` program in one subprocess per batch: about 5 s for 21 incidents. Without Dana, the same rules run
+in a line-by-line Python mirror, and the header shows *○ Python mirror*. A test checks that both give
+identical results.
+
+### Limitations
+
+- Synthetic data only; no MES/FDC/SECS-GEM connector.
+- The interview extractor is a deterministic pattern parser, not an LLM. Sentences it can't structure are
+  returned to the expert, never guessed.
+- The Dana program is pure rules; it does not use Dana's `reason()` LLM calls yet.
+- ACM's process model is set by the expert, not trained. XGBoost, OR-Tools, PostgreSQL/pgvector,
+  Langfuse/Ragas and Docker Compose from the original plan are **not** in this PoC.
+- Single user, no login; it listens on 127.0.0.1 by default.
+
+### How it was built
+
+The ACM-V2 approach (simulate on a copy, check rules, approve one exact plan, execute once, compare)
+was re-implemented for a fab, with Dana as the reasoning layer. Python 3.12, FastAPI, React 18, Vite 5,
+pytest (15 tests). Built with Claude Code.
+
+### Business scale-up plan *(draft)*
+
+1. One tool type (plasma etch) at one design-partner fab, read-only data.
+2. A connector to the fab's FDC/MES, then a real expert interview and a shadow mode (predict, don't act) for 3 months.
+3. A library of digital-engineer templates per tool family (etch, CVD, CMP, litho), sold per tool or per line.
+4. Partnerships with industrial-AI platforms (such as Dana / SemiKong ecosystems) and system integrators.
+
+## 5 · Benefits
+
+| Benefit | Why it matters |
+|---|---|
+| **Consequence-aware decisions** | Every option comes with predicted yield, loss, downtime and risk, so the choice is economic, not a guess. |
+| **Safety by construction** | Expert constraints block unsafe actions before approval (0 unsafe recommendations in the evaluation). |
+| **Trust under bad data** | Missing data is shown as unknown and lowers confidence. Conflicts are resolved with expert rules. |
+| **Expertise that stays** | Retiring experts' judgement becomes reviewable, versioned knowledge. |
+| **Auditable** | Every conclusion cites a rule, every approval is bound to one plan hash, and every outcome is compared with the prediction. |
+| **Gets better** | Validated outcomes recalibrate the consequence models. |
+
+Business value *(placeholder figures, to be validated with a design partner)*: in the demo, the
+recommended action saves about $16k of synthetic loss per incident against continuing. A real estimate
+needs real scrap costs and incident frequencies.
+
+## 6 · What next: from POC to MVP
+
+| Stage | Scope |
+|---|---|
+| **Now: POC** (this repo) | Synthetic fab, Knowledge Capture Studio, Data Readiness, Dana `.na` diagnosis, ACM simulation, constraint checks, approval gate, execute once, predicted vs actual, learning, reproducible evaluation |
+| **Next: MVP** | LLM-assisted interview extraction (still expert-approved), Dana `reason()` for explanations, a real LLM baseline in the evaluation, XGBoost consequence model trained on outcomes, OR-Tools for multi-tool scheduling, PostgreSQL + audit log, login and roles, Docker Compose |
+| **Later** | Live FDC/MES connector in shadow mode, multi-tool and multi-line, a template library per tool family, a design-partner pilot with measured scrap reduction |
+
+**Build it with us.** Looking for: a fab or equipment design partner, a process engineer (etch/CVD), an ML
+engineer (process modelling), and a full-stack engineer. Contact: DzoanNguyentran@gmail.com.
+
+## Quickstart
+
+Requirements: Linux or WSL, Python 3.12, Node 18+, `curl`, `ss`; `uv` recommended (needed for `./start.sh dana`).
+
+```bash
+git clone https://github.com/Sherlock2019/Human-X-AI.git && cd Human-X-AI
+./start.sh            # installs, builds the UI, serves http://127.0.0.1:9350
+./start.sh dana       # optional: install the Dana runtime (a few minutes), then ./start.sh restart
+./start.sh test       # 15 backend tests
+./start.sh stop
+```
+
+First things to try: click the three questions at the bottom of the Control Center. Then approve and
+execute the recommended action. Then open the Studio, fill in the sample interview, approve the 3 °C
+constraint and the recalibration consequence model, and reload the Control Center.
+
+Options: `HX_PORT=9400 ./start.sh` · `HX_HOST=0.0.0.0` exposes it (**no login**).
+
+---
+
+© 2026 Dzoan Nguyen Tran · Made with love by DzoanNguyentran@gmail.com · A better World Builder.
+All rights reserved. "Dana", "Aitomatic" and "SemiKong" are names of their respective owners and are used here only to
+describe compatibility.

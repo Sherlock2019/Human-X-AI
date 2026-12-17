@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { api, CAUSES, type Any } from "../api";
+
+const KIND_LABEL: Record<string, string> = {
+  rules: "Diagnostic rule", causal: "Causal relationship", actions: "Action", constraints: "Safety constraint",
+  consequences: "Consequence model", criteria: "Evaluation criterion",
+};
+
+function describe(kind: string, it: Any): string {
+  switch (kind) {
+    case "rules": return `IF ${it.when.map((c: Any) => `${c.feature} ${c.op} ${c.value}`).join(" AND ")} THEN ${CAUSES[it.cause] ?? it.cause} (+${it.weight})`;
+    case "causal": return `${it.from} —${it.rel}→ ${it.to}`;
+    case "actions": return `${it.label}: ${it.downtime_min} min downtime, $${it.cost_usd}`;
+    case "constraints": return it.type === "max_feature" ? `BLOCK "${it.action}" WHEN ${it.feature} ${it.op} ${it.value}` : it.type === "forbid_action" ? `FORBID "${it.action}"` : `Advisory: ${it.text}`;
+    case "consequences": return `${it.action}: ${Object.entries(it.effects).map(([k, m]) => `${k} × ${m}`).join(", ") || "no change"}`;
+    case "criteria": return `${it.metric} ${it.op} ${it.value}`;
+  }
+  return JSON.stringify(it);
+}
+
+export default function Studio({ onChange }: { onChange: () => void }) {
+  const [qs, setQs] = useState<Any>(null);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [kb, setKb] = useState<Any>(null);
+  const [unparsed, setUnparsed] = useState<Any[]>([]);
+  const [err, setErr] = useState("");
+
+  const loadKb = () => api("/knowledge").then(setKb).then(onChange).catch((e) => setErr(e.message));
+  useEffect(() => { api("/studio/questions").then(setQs); loadKb(); }, []);
+  if (!qs || !kb) return <div className="card">Loading…</div>;
+
+  const extract = () => api("/studio/extract", { answers }).then((r) => { setUnparsed(r.unparsed); loadKb(); }).catch((e) => setErr(e.message));
+  const decide = (kind: string, id: string, decision: string) => api("/studio/decide", { kind, id, decision }).then(loadKb).catch((e) => setErr(e.message));
+  const reset = () => confirm("Restore the seed knowledge? Interview items and learned calibrations are removed.") && api("/knowledge/reset", {}).then(loadKb);
+  const k = kb.kb;
+  const lists: [string, Any[]][] = [["rules", k.rules], ["constraints", k.constraints], ["actions", k.actions], ["consequences", k.consequences], ["criteria", k.criteria]];
+
+  return (
+    <div className="grid">
+      <section className="card span2">
+        <h1>Knowledge Capture Studio</h1>
+        <p className="muted">A senior engineer is about to retire after {qs.expert.years} years. The studio interviews them and turns their experience into structured knowledge that can be reviewed. <b>Nothing reaches Dana or ACM until the expert approves it.</b></p>
+        <div className="expert"><span className="avatar">{qs.expert.name[0]}</span><div><b>{qs.expert.name}</b><div className="muted small">{qs.expert.role} · {qs.expert.years} years</div></div></div>
+      </section>
+      {err && <div className="card span2 error">{err}</div>}
+
+      <section className="card">
+        <div className="row between"><h2>1 · Interview</h2><button className="ghost" onClick={() => setAnswers(qs.sample)}>Fill with a sample interview</button></div>
+        {qs.questions.map((q: Any) => (
+          <div key={q.id} className="q">
+            <label><b>{q.q}</b> <span className="muted small">→ {KIND_LABEL[q.makes]}</span></label>
+            <textarea rows={2} value={answers[q.id] ?? ""} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
+          </div>
+        ))}
+        <button className="primary" onClick={extract} disabled={!Object.values(answers).some(Boolean)}>2 · Extract structured knowledge</button>
+        <p className="muted small">Extraction is a deterministic pattern parser (no LLM): a sentence it cannot structure is shown back to you instead of being guessed.</p>
+        {unparsed.map((u, i) => <div key={i} className="note warn">Could not structure ({u.question}): “{u.text}”. Please rephrase it.</div>)}
+      </section>
+
+      <section className="card">
+        <h2>3 · Validate: expert review</h2>
+        {!kb.drafts.length && <p className="muted">No drafts waiting. Fill in the interview and extract.</p>}
+        {kb.drafts.map((d: Any) => (
+          <div key={d.kind + d.item.id} className="draft">
+            <div className="muted small">{KIND_LABEL[d.kind]} · draft · from interview</div>
+            <div className="mono">{describe(d.kind, d.item)}</div>
+            {(d.item.title || d.item.text || d.item.note) && <div className="muted small">“{d.item.title || d.item.text || d.item.note}”</div>}
+            <div className="row gap"><button className="ok-btn" onClick={() => decide(d.kind, d.item.id, "approve")}>✓ Approve</button><button className="ghost" onClick={() => decide(d.kind, d.item.id, "reject")}>✕ Reject</button></div>
+          </div>
+        ))}
+      </section>
+
+      <section className="card span2">
+        <div className="row between"><h2>4 · Knowledge available to Dana and ACM</h2><button className="ghost" onClick={reset}>Reset to seed knowledge</button></div>
+        <div className="kb-grid">
+          {lists.map(([kind, items]) => (
+            <div key={kind}>
+              <h3>{KIND_LABEL[kind]}s ({items.filter((x) => (x.status ?? "approved") === "approved").length})</h3>
+              {items.filter((x) => (x.status ?? "approved") === "approved").map((x) => (
+                <div key={kind + (x.id ?? x.action)} className="kb-item"><span className="mono small">{describe(kind, x)}</span>{x.source === "interview" && <span className="badge ok">interview</span>}</div>
+              ))}
+            </div>
+          ))}
+          <div>
+            <h3>Learned from outcomes</h3>
+            {Object.keys(k.learned ?? {}).length === 0 && <div className="muted small">Nothing yet: approve and execute an action in the Control Center.</div>}
+            {Object.entries(k.learned ?? {}).map(([a, r]: [string, Any]) => <div key={a} className="kb-item mono small">{a}: gain ×{r.factor} ({r.n} outcome(s))</div>)}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

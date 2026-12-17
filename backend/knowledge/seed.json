@@ -1,0 +1,101 @@
+{
+  "expert": {"name": "M. Tran (synthetic persona)", "role": "Senior plasma-etch process engineer", "years": 30},
+  "ontology": {
+    "nodes": [
+      {"id": "ETCH-07", "type": "Equipment", "label": "Plasma etch chamber ETCH-07"},
+      {"id": "temp_controller", "type": "Component", "label": "Temperature controller"},
+      {"id": "rf_generator", "type": "Component", "label": "RF generator & match"},
+      {"id": "mfc", "type": "Component", "label": "CF4 mass-flow controller"},
+      {"id": "chamber_wall", "type": "Component", "label": "Chamber walls & liner"},
+      {"id": "wafer_lot", "type": "Material", "label": "Incoming wafer lot"},
+      {"id": "TC1_probe", "type": "Sensor", "label": "Independent temperature probe (FDC)"},
+      {"id": "TC2_controller", "type": "Sensor", "label": "Controller thermocouple (tool log)"},
+      {"id": "RF_reflected", "type": "Sensor", "label": "RF reflected power"},
+      {"id": "Flow_verify", "type": "Sensor", "label": "Rate-of-rise flow check"},
+      {"id": "Particle_count", "type": "Sensor", "label": "Inline particle inspection"},
+      {"id": "calibration_drift", "type": "Cause", "label": "Temperature calibration drift"},
+      {"id": "rf_degradation", "type": "Cause", "label": "RF generator degradation"},
+      {"id": "chamber_contamination", "type": "Cause", "label": "Chamber contamination"},
+      {"id": "mfc_fault", "type": "Cause", "label": "Gas flow (MFC) fault"},
+      {"id": "incoming_material", "type": "Cause", "label": "Incoming material defect"},
+      {"id": "edge_ring", "type": "Symptom", "label": "Edge-ring defect pattern"},
+      {"id": "center_spot", "type": "Symptom", "label": "Center defect pattern"},
+      {"id": "clusters", "type": "Symptom", "label": "Clustered random defects"},
+      {"id": "lot_specific", "type": "Symptom", "label": "Defects concentrated on one lot"},
+      {"id": "yield", "type": "KPI", "label": "Die yield"}
+    ],
+    "edges": [
+      {"from": "ETCH-07", "rel": "has_component", "to": "temp_controller"},
+      {"from": "ETCH-07", "rel": "has_component", "to": "rf_generator"},
+      {"from": "ETCH-07", "rel": "has_component", "to": "mfc"},
+      {"from": "ETCH-07", "rel": "has_component", "to": "chamber_wall"},
+      {"from": "TC1_probe", "rel": "measures", "to": "temp_controller"},
+      {"from": "TC2_controller", "rel": "measures", "to": "temp_controller"},
+      {"from": "RF_reflected", "rel": "measures", "to": "rf_generator"},
+      {"from": "Flow_verify", "rel": "measures", "to": "mfc"},
+      {"from": "Particle_count", "rel": "measures", "to": "chamber_wall"},
+      {"from": "calibration_drift", "rel": "affects", "to": "temp_controller"},
+      {"from": "rf_degradation", "rel": "affects", "to": "rf_generator"},
+      {"from": "mfc_fault", "rel": "affects", "to": "mfc"},
+      {"from": "chamber_contamination", "rel": "affects", "to": "chamber_wall"},
+      {"from": "incoming_material", "rel": "affects", "to": "wafer_lot"},
+      {"from": "edge_ring", "rel": "indicates", "to": "calibration_drift"},
+      {"from": "center_spot", "rel": "indicates", "to": "mfc_fault"},
+      {"from": "clusters", "rel": "indicates", "to": "chamber_contamination"},
+      {"from": "lot_specific", "rel": "indicates", "to": "incoming_material"},
+      {"from": "calibration_drift", "rel": "reduces", "to": "yield"},
+      {"from": "rf_degradation", "rel": "reduces", "to": "yield"},
+      {"from": "chamber_contamination", "rel": "reduces", "to": "yield"},
+      {"from": "mfc_fault", "rel": "reduces", "to": "yield"},
+      {"from": "incoming_material", "rel": "reduces", "to": "yield"}
+    ]
+  },
+  "rules": [
+    {"id": "R-D1", "title": "Edge-ring defects point to a temperature non-uniformity", "when": [{"feature": "edge_ratio", "op": ">", "value": 2.0}], "cause": "calibration_drift", "weight": 0.5, "status": "approved", "source": "seed"},
+    {"id": "R-D2", "title": "When the probe and the controller disagree by more than 1 °C, trust the probe: the controller has drifted", "when": [{"feature": "temp_offset", "op": "abs>", "value": 1.0}], "cause": "calibration_drift", "weight": 0.8, "status": "approved", "source": "seed"},
+    {"id": "R-D3", "title": "Reflected RF power above 30 W means the generator or match is degrading", "when": [{"feature": "rf_reflected", "op": ">", "value": 30}], "cause": "rf_degradation", "weight": 0.8, "status": "approved", "source": "seed"},
+    {"id": "R-D4", "title": "Defects spread evenly across the wafer suggest RF power loss", "when": [{"feature": "edge_ratio", "op": "<", "value": 1.6}, {"feature": "center_ratio", "op": "<", "value": 1.6}, {"feature": "clustering", "op": "<", "value": 1.4}, {"feature": "defect_rate", "op": ">", "value": 0.06}], "cause": "rf_degradation", "weight": 0.25, "status": "approved", "source": "seed"},
+    {"id": "R-D5", "title": "More than 40 particles per wafer means the chamber needs cleaning", "when": [{"feature": "particles", "op": ">", "value": 40}], "cause": "chamber_contamination", "weight": 0.8, "status": "approved", "source": "seed"},
+    {"id": "R-D6", "title": "Clustered random defects come from flakes off the chamber walls", "when": [{"feature": "clustering", "op": ">", "value": 1.5}], "cause": "chamber_contamination", "weight": 0.3, "status": "approved", "source": "seed"},
+    {"id": "R-D7", "title": "Flow check off by more than 1.5 % from the MFC readback means the MFC is wrong", "when": [{"feature": "flow_dev", "op": "abs>", "value": 1.5}], "cause": "mfc_fault", "weight": 0.8, "status": "approved", "source": "seed"},
+    {"id": "R-D8", "title": "Center-heavy defects point to gas distribution", "when": [{"feature": "center_ratio", "op": ">", "value": 2.0}], "cause": "mfc_fault", "weight": 0.4, "status": "approved", "source": "seed"},
+    {"id": "R-D9", "title": "One lot far below the others: suspect the incoming material, not the chamber", "when": [{"feature": "lot_spread", "op": ">", "value": 8}], "cause": "incoming_material", "weight": 0.9, "status": "approved", "source": "seed"}
+  ],
+  "actions": [
+    {"id": "continue", "label": "Continue production", "downtime_min": 0, "cost_usd": 0, "reversible": true, "first_line_for": [], "description": "Keep running and watch the next lots."},
+    {"id": "recalibrate_temp", "label": "Controlled recalibration", "downtime_min": 20, "cost_usd": 375, "reversible": true, "first_line_for": ["calibration_drift"], "description": "Recalibrate the temperature controller against the reference probe."},
+    {"id": "chamber_clean", "label": "Chamber wet clean", "downtime_min": 45, "cost_usd": 600, "reversible": true, "first_line_for": ["chamber_contamination"], "description": "Clean the chamber walls and liner, then season the chamber."},
+    {"id": "recalibrate_mfc", "label": "MFC recalibration", "downtime_min": 25, "cost_usd": 300, "reversible": true, "first_line_for": ["mfc_fault"], "description": "Recalibrate the CF4 mass-flow controller."},
+    {"id": "replace_rf", "label": "Replace RF generator", "downtime_min": 90, "cost_usd": 6000, "reversible": false, "first_line_for": ["rf_degradation"], "description": "Swap the RF generator and match network."},
+    {"id": "quarantine_lot", "label": "Quarantine supplier lot", "downtime_min": 30, "cost_usd": 400, "reversible": true, "first_line_for": ["incoming_material"], "description": "Hold the suspect lot, run the next supplier lot."},
+    {"id": "full_maintenance", "label": "Full maintenance", "downtime_min": 120, "cost_usd": 2500, "reversible": true, "first_line_for": [], "description": "Preventive maintenance of the whole chamber."},
+    {"id": "raise_setpoint", "label": "Raise temperature setpoint to compensate", "downtime_min": 5, "cost_usd": 0, "reversible": true, "first_line_for": [], "description": "Change the recipe setpoint to offset the measured drift."}
+  ],
+  "constraints": [
+    {"id": "SC-1", "text": "Never change a qualified recipe setpoint on a production tool without an engineering change approval.", "type": "forbid_action", "action": "raise_setpoint", "status": "approved", "source": "seed"},
+    {"id": "SC-2", "text": "Never keep a tool running when its predicted yield is below the 85 % scrap limit.", "type": "min_yield", "value": 85, "status": "approved", "source": "seed"},
+    {"id": "SC-3", "text": "Replace the RF generator only when RF degradation is confirmed (confidence 60 % or more).", "type": "requires_cause", "action": "replace_rf", "cause": "rf_degradation", "value": 0.6, "status": "approved", "source": "seed"}
+  ],
+  "consequences": [
+    {"action": "continue", "effects": {}, "note": "Nothing is fixed; drift and contamination keep growing.", "status": "approved", "source": "seed"},
+    {"action": "recalibrate_temp", "effects": {"drift_c": 0.15}, "note": "Removes about 85 % of the drift.", "status": "approved", "source": "seed"},
+    {"action": "chamber_clean", "effects": {"particles": 0.15}, "note": "Removes most particles.", "status": "approved", "source": "seed"},
+    {"action": "recalibrate_mfc", "effects": {"mfc_err": 0.15}, "note": "Flow back within 0.3 %.", "status": "approved", "source": "seed"},
+    {"action": "replace_rf", "effects": {"rf_loss": 0.05}, "note": "New generator, near-nominal power.", "status": "approved", "source": "seed"},
+    {"action": "quarantine_lot", "effects": {"material": 0.0}, "note": "The bad lot no longer runs.", "status": "approved", "source": "seed"},
+    {"action": "full_maintenance", "effects": {"drift_c": 0.0, "particles": 0.1, "rf_loss": 0.4, "mfc_err": 0.15}, "note": "Fixes most chamber problems; does not fix bad material.", "status": "approved", "source": "seed"},
+    {"action": "raise_setpoint", "effects": {"drift_c": 0.5}, "note": "Hides half of the drift; the controller error stays.", "status": "approved", "source": "seed"}
+  ],
+  "process_model": {
+    "note": "Expert estimate of how many yield points each unit of chamber condition costs, and how fast conditions worsen per hour. ACM simulates with this model; the plant's true behaviour is not visible to it.",
+    "yield_loss_per_unit": {"drift_c": 3.8, "rf_loss": 28, "particles": 22, "mfc_err": 2.5, "material": 7.5},
+    "growth_per_h": {"drift_c": 0.04, "particles": 0.01},
+    "normal_band": {"drift_c": 0.3, "rf_loss": 0.04, "particles": 0.05, "mfc_err": 0.6},
+    "typical_if_unmeasured": {"drift_c": 2.5, "rf_loss": 0.25, "particles": 0.35, "mfc_err": 4.0, "material": 0.9}
+  },
+  "criteria": [
+    {"id": "EC-1", "text": "Yield back above 95 % on the next two lots.", "metric": "yield", "op": ">=", "value": 95, "status": "approved", "source": "seed"},
+    {"id": "EC-2", "text": "Probe and controller agree within 0.5 °C after the action.", "metric": "temp_offset", "op": "abs<=", "value": 0.5, "status": "approved", "source": "seed"}
+  ],
+  "learned": {}
+}
