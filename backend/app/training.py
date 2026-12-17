@@ -356,14 +356,7 @@ def train(kb: dict, job: dict, max_iter: int = MAX_ITER) -> dict:
 
     iters, snaps, fix, keep = [], [], None, 0
     for i in range(max_iter + 1):
-        k = kb_of(kb, m)
-        ck = checkpoints(_run(_cases(TRAIN_SEED0, N_TRAIN, m["spike_mad"]), k))
-        val = measure(_run(_cases(VAL_SEED0, N_VAL, m["spike_mad"]), _with(k, None, kb.get("policy"))))
-        g = gates(job, val)
-        rec = {"iteration": i, "train_mse": round(fitter_for(m).mse(m["theta"]), 3),
-               "params": {p: round(v, 4) for p, v in m["theta"].items()},
-               "train_wrong": ck["by_step"], "wrong_total": ck["total"], "grid": ck["grid"], "wrong": ck["wrong"],
-               "validation": val, "gates": g, "all_pass": all(x["pass"] for x in g), "fix": fix}
+        rec, ck = _evaluate(kb, job, m, i, fix, fitter_for(m))
         iters.append(rec)
         snaps.append(copy.deepcopy(m))
         # the best iteration so far: all gates pass first, then fewest wrong steps on training, then lowest error
@@ -381,24 +374,120 @@ def train(kb: dict, job: dict, max_iter: int = MAX_ITER) -> dict:
                            "an earlier step; they are listed for the expert")
             break
         m = m2
-    m = snaps[keep]
-    final = iters[keep]
-    rule_changes = []
-    for a, b in zip(expert["rules"], m["rules"]):
+    res = {"iterations": iters, "base_pm": kb["process_model"], "checks": [{"key": k, "label": lbl} for k, lbl, _ in CHECKS],
+           "n_train": N_TRAIN, "n_val": N_VAL, "train_seeds": [TRAIN_SEED0, TRAIN_SEED0 + N_TRAIN - 1],
+           "val_seeds": [VAL_SEED0, VAL_SEED0 + N_VAL - 1], "seconds": round(time.time() - t0, 1), "metrics": METRICS,
+           "ai_kept": keep, "kept_by": "AI"}
+    del expert
+    return _summary(res, keep)
+
+
+def _evaluate(kb: dict, job: dict, m: dict, i: int, fix: dict | None, fitter) -> tuple[dict, dict]:
+    """Checkpoint every step of every training case and gate the validation KPIs for model m."""
+    k = kb_of(kb, m)
+    ck = checkpoints(_run(_cases(TRAIN_SEED0, N_TRAIN, m["spike_mad"]), k))
+    val = measure(_run(_cases(VAL_SEED0, N_VAL, m["spike_mad"]), _with(k, None, kb.get("policy"))))
+    g = gates(job, val)
+    rec = {"iteration": i, "train_mse": round(fitter.mse(m["theta"]), 3),
+           "params": {p: round(v, 4) for p, v in m["theta"].items()},
+           "model": {"rules": copy.deepcopy(m["rules"]), "min_p": m["min_p"], "spike_mad": m["spike_mad"]},
+           "train_wrong": ck["by_step"], "wrong_total": ck["total"], "grid": ck["grid"], "wrong": ck["wrong"],
+           "validation": val, "gates": g, "all_pass": all(x["pass"] for x in g), "fix": fix}
+    return rec, ck
+
+
+def _model_at(it: dict) -> dict:
+    return {"theta": dict(it["params"]), **copy.deepcopy(it["model"])}
+
+
+def _summary(res: dict, keep: int) -> dict:
+    """Make iteration `keep` the result: what is saved, reviewed and listed as still wrong."""
+    its = res["iterations"]
+    e, m, fin = _model_at(its[0]), _model_at(its[keep]), its[keep]
+    changes = []
+    for a, b in zip(e["rules"], m["rules"]):
         if a["weight"] != b["weight"]:
-            rule_changes.append({"param": f"{a['id']} weight", "expert": a["weight"], "trained": b["weight"]})
+            changes.append({"param": f"{a['id']} weight", "expert": a["weight"], "trained": b["weight"]})
         for ca, cb in zip(a["when"], b["when"]):
             if ca["value"] != cb["value"]:
-                rule_changes.append({"param": f"{a['id']} {ca['feature']} {ca['op']}", "expert": ca["value"], "trained": cb["value"]})
+                changes.append({"param": f"{a['id']} {ca['feature']} {ca['op']}", "expert": ca["value"], "trained": cb["value"]})
     for key, label in (("min_p", "proposal cut-off p"), ("spike_mad", "spike threshold (MADs)")):
-        if expert[key] != m[key]:
-            rule_changes.append({"param": label, "expert": expert[key], "trained": m[key]})
-    return {"iterations": iters, "kept_iteration": keep, "passed": final["all_pass"], "params": final["params"],
-            "process_model": pm_of(kb["process_model"], m["theta"]), "rules": m["rules"], "min_p": m["min_p"],
-            "spike_mad": m["spike_mad"], "rule_changes": rule_changes, "checks": [{"key": k, "label": lbl} for k, lbl, _ in CHECKS],
-            "remaining_wrong": final["wrong"],
-            "n_train": N_TRAIN, "n_val": N_VAL, "train_seeds": [TRAIN_SEED0, TRAIN_SEED0 + N_TRAIN - 1],
-            "val_seeds": [VAL_SEED0, VAL_SEED0 + N_VAL - 1], "seconds": round(time.time() - t0, 1), "metrics": METRICS}
+        if e[key] != m[key]:
+            changes.append({"param": label, "expert": e[key], "trained": m[key]})
+    res.update(kept_iteration=keep, passed=fin["all_pass"], params=fin["params"],
+               process_model=pm_of(res["base_pm"], fin["params"]), rules=m["rules"], min_p=m["min_p"],
+               spike_mad=m["spike_mad"], rule_changes=changes, remaining_wrong=fin["wrong"])
+    return res
+
+
+# ---- the human revises the AI's choices (part of the human review, step 5) ----------------------------
+THETA_LABEL = {"y": "yield loss / unit", "g": "growth / h"}
+
+
+def editable(res: dict) -> list[dict]:
+    """Every value training may change: expert (iteration 0), the AI's choice, and the value now kept."""
+    its = res["iterations"]
+    e, ai, cur = _model_at(its[0]), _model_at(its[res.get("ai_kept", res["kept_iteration"])]), _model_at(its[res["kept_iteration"]])
+    rows = []
+    for ri, r in enumerate(e["rules"]):
+        for ci, c in enumerate(r["when"]):
+            rows.append({"key": f"rule:{r['id']}:c{ci}", "group": "Diagnosis rules", "label": f"{r['id']} {c['feature']} {c['op']}",
+                         "expert": c["value"], "ai": ai["rules"][ri]["when"][ci]["value"], "value": cur["rules"][ri]["when"][ci]["value"]})
+        rows.append({"key": f"rule:{r['id']}:w", "group": "Diagnosis rules", "label": f"{r['id']} weight ({r['cause']})",
+                     "expert": r["weight"], "ai": ai["rules"][ri]["weight"], "value": cur["rules"][ri]["weight"]})
+    rows.append({"key": "min_p", "group": "Proposals", "label": "proposal cut-off p", "expert": e["min_p"], "ai": ai["min_p"], "value": cur["min_p"]})
+    rows.append({"key": "spike_mad", "group": "Data readiness", "label": "spike threshold (MADs)", "expert": e["spike_mad"],
+                 "ai": ai["spike_mad"], "value": cur["spike_mad"]})
+    for p in e["theta"]:
+        rows.append({"key": f"theta:{p}", "group": "ACM process model", "label": f"{THETA_LABEL[p[0]]} · {p[2:]}",
+                     "expert": e["theta"][p], "ai": ai["theta"][p], "value": cur["theta"][p]})
+    return rows
+
+
+def revise(kb: dict, job: dict, res: dict, keep: int | None = None, values: dict | None = None,
+           who: str = "expert") -> dict:
+    """keep only: the human keeps another iteration than the AI did. values: the human changes learned values
+    (starting from the kept iteration); every step of every case is checked again and the gates re-measured,
+    as a new human iteration that becomes the kept one."""
+    its = res["iterations"]
+    if keep is not None and not 0 <= keep < len(its):
+        raise ValueError("No such iteration.")
+    base = its[res["kept_iteration"] if keep is None else keep]
+    if not values:
+        if keep is None:
+            raise ValueError("Nothing to revise.")
+        res["kept_by"] = who if keep != res.get("ai_kept") else "AI"
+        return _summary(res, keep)
+    m, changed = _model_at(base), []
+    labels = {r["key"]: r["label"] for r in editable(res)}
+    for key, v in values.items():
+        v = float(v)
+        if key not in labels or v < 0 or (key == "min_p" and v >= 1):
+            raise ValueError(f"Not an allowed value: {key} = {v}")
+        if key.startswith("theta:"):
+            old, m["theta"][key[6:]] = m["theta"][key[6:]], v
+        elif key.startswith("rule:"):
+            _, rid, part = key.split(":")
+            r = next(x for x in m["rules"] if x["id"] == rid)
+            if part == "w":
+                old, r["weight"] = r["weight"], v
+            else:
+                c = r["when"][int(part[1:])]
+                old, c["value"] = c["value"], v
+        else:
+            old, m[key] = m[key], v
+        if abs(old - v) > 1e-12:
+            changed.append(f"{labels[key]} {old:g} → {v:g}")
+    if not changed:
+        raise ValueError("No value changed.")
+    fitter = _Fitter(kb_of(kb, m), _cases(TRAIN_SEED0, N_TRAIN, m["spike_mad"]))
+    fix = {"learner": "👤 Human revision", "human": True, "by": who, "steps": [], "what": "; ".join(changed),
+           "wrong_before": base["wrong_total"], "total_before": base["wrong_total"]}
+    rec, ck = _evaluate(kb, job, m, len(its), fix, fitter)
+    fix.update(wrong_after=ck["total"], total_after=ck["total"])
+    its.append(rec)
+    res["kept_by"] = who
+    return _summary(res, len(its) - 1)
 
 
 # ---- human review of a training run (between the gates and the save) ------------------------------
@@ -452,6 +541,9 @@ def save(kb: dict, job: dict, result: dict, kb_version: str) -> dict:
                "actual_yield": r["truth"][r["chosen"]["action"]]["yield"]} for r in rows]
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     settings = {"saved_at": stamp, "knowledge_version": kb_version, "role": job.get("role"), "run_id": rv["run_id"],
+                "kept_by": result.get("kept_by", "AI"),
+                "human_revisions": [{"by": it["fix"]["by"], "what": it["fix"]["what"]} for it in result["iterations"]
+                                    if (it.get("fix") or {}).get("human")],
                 "approved_by": rv.get("reviewer"), "approved_at": rv.get("at"), "review_comment": rv.get("comment", ""),
                 "process_model": result["process_model"], "rules": result["rules"], "proposal_min_p": result["min_p"],
                 "readiness": {"spike_mad": result["spike_mad"]}, "rule_changes": result.get("rule_changes", []),

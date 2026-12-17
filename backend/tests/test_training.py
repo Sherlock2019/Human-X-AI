@@ -52,6 +52,37 @@ def test_training_checks_every_step_of_every_case_and_fixes_wrong_steps(store):
     assert any(g["metric"] == "data_fault_detection" for g in kept["gates"])
 
 
+def test_human_can_overrule_the_ai_choices(store, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import diagnosis, main
+    monkeypatch.setattr(main, "store", store)
+    monkeypatch.setattr(main, "LAST_TRAIN", tmp_path / "training_last.json")
+    monkeypatch.setattr(training, "DATA", tmp_path)
+    monkeypatch.setattr(training, "GOLDEN", tmp_path / "golden")
+    monkeypatch.setattr(diagnosis, "_dana_status", {"engine": "python-mirror", "detail": "tests"})
+    c = TestClient(main.app)
+    last = c.post("/api/training/run").json()["last"]
+    ai = last["kept_iteration"]
+    assert last["kept_by"] == "AI" and len(last["editable"]) > 20
+    c.post("/api/training/review", json={"decision": "approve"})
+    # keep another iteration: the human's choice wins, and the earlier approval no longer counts
+    last = c.post("/api/training/revise", json={"keep": 0, "reviewer": "M. Tran"}).json()["last"]
+    assert last["kept_iteration"] == 0 and last["kept_by"] == "M. Tran" and "review" not in last
+    assert not last["passed"] and c.post("/api/training/save").status_code == 409
+    # change learned values: a new human iteration, every step re-checked, gates re-measured
+    c.post("/api/training/revise", json={"keep": ai})
+    last = c.post("/api/training/revise", json={"values": {"min_p": 0.1}, "reviewer": "M. Tran"}).json()["last"]
+    new = last["iterations"][-1]
+    assert new["fix"]["human"] and new["fix"]["by"] == "M. Tran" and "proposal cut-off" in new["fix"]["what"]
+    assert last["kept_iteration"] == new["iteration"] and last["min_p"] == 0.1 and len(new["grid"]) == training.N_TRAIN
+    assert c.post("/api/training/revise", json={"values": {"min_p": 5}}).status_code == 400
+    if last["passed"]:
+        c.post("/api/training/review", json={"decision": "approve", "reviewer": "M. Tran"})
+        st = c.post("/api/training/save").json()["saved"]["settings"]
+        assert st["kept_by"] == "M. Tran" and st["human_revisions"] and st["proposal_min_p"] == 0.1
+
+
 def test_saved_rules_are_used_by_the_twin(store):
     res = training.train(store.approved(trained=False), store.job())
     store.kb["trained"] = {"process_model": res["process_model"], "rules": res["rules"], "proposal_min_p": res["min_p"]}

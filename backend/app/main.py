@@ -281,6 +281,7 @@ def training_run():
     res = training.train(kb0, store.job())
     res["kb_version"] = acm.kb_version(kb)
     res["run_id"] = training.run_id(res)
+    res["editable"] = training.editable(res)  # what the expert may revise
     if res["passed"]:  # what the expert reviews before the model may be saved
         res["review_pack"] = training.review_pack(kb0, res)
     LAST_TRAIN.parent.mkdir(parents=True, exist_ok=True)
@@ -307,6 +308,34 @@ def training_save():
     store.save()
     _cache.clear()
     _eval_cache.clear()
+    return training_state()
+
+
+class Revise(BaseModel):
+    keep: int | None = None  # keep this iteration instead of the AI's choice
+    values: dict[str, float] | None = None  # change learned values (keys from last["editable"])
+    reviewer: str = "M. Tran (expert)"
+
+
+@app.post("/api/training/revise")
+def training_revise(req: Revise):
+    """Human review: the expert overrules the AI's choices (kept iteration, learned values). Every step of
+    every case is checked again; any earlier approval no longer counts (the run changed)."""
+    if not LAST_TRAIN.exists():
+        raise HTTPException(400, "Run the training first.")
+    res = json.loads(LAST_TRAIN.read_text())
+    if "model" not in res["iterations"][0]:
+        raise HTTPException(409, "This run was made by an older training version: run the training again.")
+    kb0 = store.approved(trained=False)
+    try:
+        res = training.revise(kb0, store.job(), res, req.keep, req.values, req.reviewer[:80] or "expert")
+    except (ValueError, KeyError) as e:
+        raise HTTPException(400, str(e)) from None
+    res.pop("review", None)
+    res["run_id"] = training.run_id(res)
+    res["editable"] = training.editable(res)
+    res["review_pack"] = training.review_pack(kb0, res) if res["passed"] else None
+    LAST_TRAIN.write_text(json.dumps(res))
     return training_state()
 
 

@@ -14,6 +14,8 @@ export default function Training({ onChange }: { onChange: () => void }) {
   useEffect(() => { load(); }, []);
   const [reviewer, setReviewer] = useState("M. Tran (expert)");
   const [comment, setComment] = useState("");
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [showAll, setShowAll] = useState(false);
   const call = (path: string, label: string, body: Any = {}) => {
     setBusy(label); setErr("");
     return api(path, body).then((r) => { setS(r); if (r.result) setRl(r.result); onChange(); }).catch((e) => setErr(e.message)).finally(() => setBusy(""));
@@ -29,6 +31,12 @@ export default function Training({ onChange }: { onChange: () => void }) {
   const prefs: Any[] = s.preferences ?? [];
   const review = last?.review, approved = review?.decision === "approve" && review?.run_id === last?.run_id;
   const pack = last?.review_pack, pend = s.rlhf_pending;
+  const edRows: Any[] = last?.editable ?? [];
+  const myChanges = Object.fromEntries(Object.entries(edits).filter(([k, v]) => {
+    const r = edRows.find((x) => x.key === k); return r && v !== "" && Number(v) !== r.value && !Number.isNaN(Number(v));
+  }).map(([k, v]) => [k, Number(v)]));
+  const revise = (body: Any, label: string) =>
+    call("/training/revise", `${label}: checking every step of every case again…`, { ...body, reviewer }).then(() => setEdits({}));
   const decide = (path: string, decision: string, what: string) =>
     call(path, `${what}…`, { decision, reviewer, comment }).then(() => setComment(""));
 
@@ -65,7 +73,14 @@ export default function Training({ onChange }: { onChange: () => void }) {
               <span className={`gate ${fin.wrong_total === 0 ? "pass" : "fail"}`}>{its[0].wrong_total} → {fin.wrong_total} wrong step(s) · iteration {fin.iteration} kept</span></div>
             <p className="muted small">Each cell: how many training cases are wrong at that workflow step (✓ = none). Each iteration fixes the earliest step that a learner can still fix, then every step of every case is checked again.</p>
             <table className="t ck">
-              <thead><tr><th>Workflow step (checkpoint)</th>{its.map((i) => <th key={i.iteration} className={i.iteration === fin.iteration ? "kept" : ""}>Iter {i.iteration}{i.iteration === 0 ? " (expert)" : ""}{i.iteration === fin.iteration ? " ★" : ""}</th>)}</tr></thead>
+              <thead><tr><th>Workflow step (checkpoint)</th>{its.map((i) => (
+                <th key={i.iteration} className={i.iteration === fin.iteration ? "kept" : ""}>
+                  {i.fix?.human ? "👤 " : ""}Iter {i.iteration}{i.iteration === 0 ? " (expert)" : ""}{i.iteration === fin.iteration ? " ★" : ""}
+                  <div>{i.iteration === fin.iteration
+                    ? <span className="tiny muted">kept by {last.kept_by ?? "AI"}</span>
+                    : <button className="mini" disabled={!!busy} onClick={() => revise({ keep: i.iteration }, `Keeping iteration ${i.iteration} instead`)}>Keep this</button>}
+                    {i.iteration === last.ai_kept && i.iteration !== fin.iteration && <span className="tiny muted"> (AI's choice)</span>}</div>
+                </th>))}</tr></thead>
               <tbody>
                 {checks.map((c: Any) => (
                   <tr key={c.key}><td><b>{c.label}</b></td>
@@ -74,7 +89,7 @@ export default function Training({ onChange }: { onChange: () => void }) {
                   </tr>
                 ))}
                 <tr className="total"><td><b>All steps</b></td>{its.map((i) => <td key={i.iteration} className={i.iteration === fin.iteration ? "kept" : ""}><b>{i.wrong_total}</b></td>)}</tr>
-                <tr><td className="muted">Fix applied before this check</td>{its.map((i) => <td key={i.iteration} className={`tiny ${i.iteration === fin.iteration ? "kept" : ""}`}>{i.fix ? <><b>{i.fix.learner.split(":")[0]}</b><br />{i.fix.what}<br /><span className="muted">{i.fix.steps.length > 1 ? "steps 4–7" : i.fix.steps[0]}: {i.fix.wrong_before} → {i.fix.wrong_after} wrong</span></> : <span className="muted">{i.iteration === 0 ? "expert's knowledge as written" : "—"}</span>}</td>)}</tr>
+                <tr><td className="muted">Fix applied before this check</td>{its.map((i) => <td key={i.iteration} className={`tiny ${i.iteration === fin.iteration ? "kept" : ""}`}>{i.fix ? <><b>{i.fix.learner.split(":")[0]}</b><br />{i.fix.what}<br /><span className="muted">{i.fix.human ? `by ${i.fix.by} · all steps` : i.fix.steps.length > 1 ? "steps 4–7" : i.fix.steps[0]}: {i.fix.wrong_before} → {i.fix.wrong_after} wrong</span></> : <span className="muted">{i.iteration === 0 ? "expert's knowledge as written" : "—"}</span>}</td>)}</tr>
               </tbody>
             </table>
             <p className="tiny muted">{its[its.length - 1].note ?? ""} ★ = the iteration kept (all gates pass first, then fewest wrong steps, then lowest prediction error).</p>
@@ -142,9 +157,37 @@ export default function Training({ onChange }: { onChange: () => void }) {
             </table>
           </section>
 
+          {edRows.length > 0 && (
+            <section className="card span2 review-card">
+              <div className="row between"><h2>👤 Step 5 · Revise the AI's choices</h2>
+                <span className="tiny muted">Kept now: iteration {fin.iteration}, chosen by <b>{last.kept_by ?? "AI"}</b>{last.ai_kept !== undefined && last.ai_kept !== fin.iteration ? ` (the AI kept ${last.ai_kept})` : ""}</span></div>
+              <p className="muted small">You have the last word. Keep another iteration with <b>Keep this</b> in the checkpoint table, or change any value the AI learned below. <b>Re-check with my values</b> runs every step of every training case and every validation gate again. The result becomes a new 👤 iteration and is kept. Any change cancels an earlier approval.</p>
+              <table className="t small revise">
+                <thead><tr><th>Group</th><th>Value</th><th>Expert</th><th>AI chose</th><th>Kept now</th><th>Your value</th><th /></tr></thead>
+                <tbody>{edRows.filter((r) => showAll || r.ai !== r.expert || r.value !== r.ai || r.key in edits).map((r) => {
+                  const mine = r.key in myChanges;
+                  return (
+                    <tr key={r.key} className={mine ? "mine" : r.value !== r.ai ? "human" : r.ai !== r.expert ? "learned-rule" : ""}>
+                      <td className="muted">{r.group}</td><td className="mono">{r.label}</td><td>{r.expert}</td>
+                      <td>{r.ai !== r.expert ? <b>{r.ai}</b> : r.ai}</td><td>{r.value}{r.value !== r.ai ? " 👤" : ""}</td>
+                      <td><input type="number" step="any" style={{ width: 90 }} value={edits[r.key] ?? r.value} onChange={(e) => setEdits({ ...edits, [r.key]: e.target.value })} /></td>
+                      <td>{r.value !== r.expert && <button className="mini" disabled={!!busy} onClick={() => setEdits({ ...edits, [r.key]: String(r.expert) })}>↺ expert</button>}</td>
+                    </tr>);
+                })}</tbody>
+              </table>
+              <div className="row gap wrap" style={{ marginTop: 8 }}>
+                <button className="mini" onClick={() => setShowAll(!showAll)}>{showAll ? "Show only changed values" : `Show all ${edRows.length} values`}</button>
+                <input value={reviewer} onChange={(e) => setReviewer(e.target.value)} placeholder="Your name" style={{ width: 180 }} />
+                <button className="primary" disabled={!!busy || !Object.keys(myChanges).length || !reviewer.trim()} onClick={() => revise({ values: myChanges }, "Applying your values")}>👤 Re-check with my values ({Object.keys(myChanges).length})</button>
+                {Object.keys(edits).length > 0 && <button disabled={!!busy} onClick={() => setEdits({})}>Discard my edits</button>}
+              </div>
+              {its.some((i) => i.fix?.human) && <p className="tiny muted">Your revisions so far: {its.filter((i) => i.fix?.human).map((i) => `iteration ${i.iteration} (${i.fix.by}): ${i.fix.what} → ${i.wrong_total} wrong, gates ${i.all_pass ? "pass" : "fail"}`).join(" · ")}</p>}
+            </section>
+          )}
+
           {last.passed && pack && (
             <section className="card span2 review-card">
-              <div className="row between"><h2>👤 Step 5 · Human review of the trained model</h2>
+              <div className="row between"><h2>👤 Step 5 · Check and approve the kept model</h2>
                 {approved ? <span className="gate pass">✓ Approved by {review.reviewer} · {review.at}</span>
                   : review?.decision === "reject" ? <span className="gate fail">✕ Rejected by {review.reviewer}: retrain or adjust the job description</span>
                   : <span className="gate fail">Waiting for review</span>}</div>

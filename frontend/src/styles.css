@@ -63,6 +63,10 @@ table.ck td.tiny { vertical-align: top; max-width: 190px; line-height: 1.35; }
 .ck-grid i.bad, .ck-key.bad { background: #f5b4ad; }
 .bad-t { color: #b42318; }
 tr.learned-rule td { background: #fff8ec; }
+table.revise tr.human td { background: #fdeccc; }
+table.revise tr.mine td { background: #e8f1ff; }
+button.mini { padding: 2px 8px; font-size: 11.5px; border-radius: 6px; border: 1px solid #d6dde4; background: #fff; cursor: pointer; margin-top: 3px; }
+button.mini:disabled { opacity: .5; cursor: default; }
 .review-card input { padding: 6px 10px; border: 1px solid #d6dde4; border-radius: 8px; font: inherit; }
 /* Simulation: task bar + numbered step headers */
 .task-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 16px; align-items: center; border-left: 4px solid var(--teal); }

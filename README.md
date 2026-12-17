@@ -149,7 +149,14 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
    About 20 s in all. The 10 wrong steps left come from 4 cases, each listed for the expert (e.g. INC-2031:
    RF sensor frozen and the wafer looks like an MFC fault, so the diagnosis is wrong and every later step
    follows). The default targets were set just above the untrained baseline; edit them in the job description.
-4. **👤 Human review of the trained model (step 5).** Passing gates is not enough. The expert sees every
+4. **👤 Human review, part 1: revise the AI's choices (step 5).** The expert has the last word. *Keep this*
+   on any column of the checkpoint table keeps that iteration instead of the AI's ★. *Revise the AI's
+   choices* lists every value training may change (rule thresholds and weights, proposal cut-off, spike
+   threshold, process model), showing the expert's value, the AI's choice, the value kept now, and an input for
+   yours. *Re-check with my values* checks every step of every training case and every validation gate
+   again. The result becomes a new 👤 iteration and is kept; any revision cancels an earlier approval. The
+   saved model settings record `kept_by` and every human revision.
+   **Human review, part 2: approve.** Passing gates is not enough. The expert sees every
    process-model parameter, expert value → trained value, with changes over 25% flagged. They spot-check 5
    validation cases (true cause vs diagnosis, the twin's action vs the best one, predicted vs actual yield),
    then approve or reject, with their name and a comment. The approval is tied to that training run (a hash of
@@ -227,7 +234,7 @@ identical results.
 
 The ACM-V2 approach (simulate on a copy, check rules, approve one exact plan, execute once, compare)
 was re-implemented for a fab, with Dana as the reasoning layer. Python 3.12, FastAPI, React 18, Vite 5,
-pytest (23 tests). Built with Claude Code.
+pytest (24 tests). Built with Claude Code.
 
 ### Business scale-up plan *(draft)*
 
