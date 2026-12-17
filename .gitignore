@@ -7,3 +7,4 @@ logs/
 backend/data/
 *.tmp
 .env
+*.tsbuildinfo
