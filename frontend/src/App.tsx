@@ -6,16 +6,16 @@ import Evaluation from "./pages/Evaluation";
 import HowItWorks from "./pages/HowItWorks";
 
 const PAGES = [
-  { id: "control", label: "Control Center" },
   { id: "studio", label: "Knowledge Capture Studio" },
+  { id: "control", label: "Control Center" },
   { id: "evaluation", label: "Evaluation" },
   { id: "how", label: "How it works" },
 ] as const;
 type PageId = (typeof PAGES)[number]["id"];
 
 export default function App() {
-  const initial = (location.hash.slice(1) as PageId) || "control";
-  const [page, setPage] = useState<PageId>(PAGES.some((p) => p.id === initial) ? initial : "control");
+  const initial = (location.hash.slice(1) as PageId) || "studio";
+  const [page, setPage] = useState<PageId>(PAGES.some((p) => p.id === initial) ? initial : "studio");
   const [status, setStatus] = useState<Any>(null);
   const go = (p: PageId) => { setPage(p); location.hash = p; window.scrollTo(0, 0); };
   const refreshStatus = () => api("/status").then(setStatus).catch(() => setStatus(null));

@@ -11,7 +11,12 @@ function describe(kind: string, it: Any): string {
     case "rules": return `IF ${it.when.map((c: Any) => `${c.feature} ${c.op} ${c.value}`).join(" AND ")} THEN ${CAUSES[it.cause] ?? it.cause} (+${it.weight})`;
     case "causal": return `${it.from} —${it.rel}→ ${it.to}`;
     case "actions": return `${it.label}: ${it.downtime_min} min downtime, $${it.cost_usd}`;
-    case "constraints": return it.type === "max_feature" ? `BLOCK "${it.action}" WHEN ${it.feature} ${it.op} ${it.value}` : it.type === "forbid_action" ? `FORBID "${it.action}"` : `Advisory: ${it.text}`;
+    case "constraints":
+      if (it.type === "max_feature") return `BLOCK "${it.action}" WHEN ${it.feature} ${it.op} ${it.value}`;
+      if (it.type === "forbid_action") return `FORBID "${it.action}"`;
+      if (it.type === "min_yield") return `BLOCK any action WHEN predicted yield < ${it.value}%`;
+      if (it.type === "requires_cause") return `BLOCK "${it.action}" UNLESS P(${it.cause}) >= ${it.value}`;
+      return `Advisory: ${it.text}`;
     case "consequences": return `${it.action}: ${Object.entries(it.effects).map(([k, m]) => `${k} × ${m}`).join(", ") || "no change"}`;
     case "criteria": return `${it.metric} ${it.op} ${it.value}`;
   }
@@ -75,7 +80,7 @@ export default function Studio({ onChange }: { onChange: () => void }) {
         <div className="kb-grid">
           {lists.map(([kind, items]) => (
             <div key={kind}>
-              <h3>{KIND_LABEL[kind]}s ({items.filter((x) => (x.status ?? "approved") === "approved").length})</h3>
+              <h3>{kind === "criteria" ? "Evaluation criteria" : `${KIND_LABEL[kind]}s`} ({items.filter((x) => (x.status ?? "approved") === "approved").length})</h3>
               {items.filter((x) => (x.status ?? "approved") === "approved").map((x) => (
                 <div key={kind + (x.id ?? x.action)} className="kb-item"><span className="mono small">{describe(kind, x)}</span>{x.source === "interview" && <span className="badge ok">interview</span>}</div>
               ))}

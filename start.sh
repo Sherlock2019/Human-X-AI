@@ -53,8 +53,8 @@ start() {
   if ! curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then echo "Did not start: see $LOG"; tail -20 "$LOG"; exit 1; fi
   local engine; engine=$(curl -fsS -m 60 "http://127.0.0.1:$PORT/api/status" | grep -oE '"engine":"[a-z-]+"' | cut -d'"' -f4 || true)
   echo "HumanXai is running (diagnosis engine: ${engine:-unknown})"
+  echo "  Knowledge Studio http://127.0.0.1:$PORT/#studio   (home)"
   echo "  Control Center   http://127.0.0.1:$PORT/#control"
-  echo "  Knowledge Studio http://127.0.0.1:$PORT/#studio"
   echo "  Evaluation       http://127.0.0.1:$PORT/#evaluation"
   echo "  API              http://127.0.0.1:$PORT/docs"
   echo "  Log $LOG   ·  stop: ./start.sh stop"
