@@ -51,7 +51,10 @@ export default function App() {
         {page === "evaluation" && <Evaluation />}
         {page === "how" && <HowItWorks />}
       </main>
-      <footer>All measurements, predictions and financial figures are synthetic demonstration values. Prototype, not affiliated with or endorsed by Aitomatic.</footer>
+      <footer>
+        <div><b>© 2026 Dzoan Nguyen Tran. All rights reserved.</b> HumanXai: proprietary demo, see LICENSE. No copying, redistribution or commercial use without written permission.</div>
+        <div>All measurements, predictions and financial figures are synthetic demonstration values. Prototype, not affiliated with or endorsed by Aitomatic.</div>
+      </footer>
     </>
   );
 }
