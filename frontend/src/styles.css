@@ -92,3 +92,4 @@ select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); b
 .flow b { color: var(--text); }
 .proposed { color: var(--blue); }
 .layer.human { border-color: #9aa5b1; background: #fafbfc; }
+.badge.warn { background: #fdf3dc; color: #a15c00; }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, CAUSES, type Any } from "../api";
+import { api, money, CAUSES, type Any } from "../api";
 
 const KIND_LABEL: Record<string, string> = {
   rules: "Diagnostic rule", causal: "Causal relationship", actions: "Action", constraints: "Safety constraint",
@@ -93,6 +93,50 @@ export default function Studio({ onChange }: { onChange: () => void }) {
           </div>
         </div>
       </section>
+
+      <Incentives expert={qs.expert} k={k} />
     </div>
+  );
+}
+
+// Human Incentives: the expert who trains a digital engineer earns 70 % of the current salary of the
+// equivalent human role, once that digital engineer reaches full operation. Salary is a placeholder.
+const SHARE = 0.7;
+function Incentives({ expert, k }: { expert: Any; k: Any }) {
+  const [salary, setSalary] = useState<number>(() => Number(localStorage.getItem("hx_salary")) || 150000);
+  useEffect(() => { localStorage.setItem("hx_salary", String(salary)); }, [salary]);
+  const ok = (xs: Any[]) => xs.filter((x) => (x.status ?? "approved") === "approved").length;
+  const outcomes = Object.values(k.learned ?? {}).reduce((s: number, r: Any) => s + (r.n ?? 0), 0);
+  const milestones: [string, boolean, string][] = [
+    ["Diagnosis rules approved", ok(k.rules) > 0, `${ok(k.rules)} rule(s)`],
+    ["Engineering constraints approved", ok(k.constraints) > 0, `${ok(k.constraints)} constraint(s)`],
+    ["Consequence models approved", ok(k.consequences) > 0, `${ok(k.consequences)} model(s)`],
+    ["Evaluation criteria approved", ok(k.criteria) > 0, `${ok(k.criteria)} criterion(s)`],
+    ["Validated on a real outcome (predicted vs actual)", outcomes > 0, outcomes ? `${outcomes} outcome(s)` : "approve and execute an action in the Control Center"],
+  ];
+  const done = milestones.filter((m) => m[1]).length, full = done === milestones.length;
+  const yearly = salary * SHARE;
+  return (
+    <section className="card span2">
+      <div className="row between"><h2>Human Incentives</h2><span className={`badge ${full ? "ok" : "warn"}`}>{full ? "✓ Full operation: incentive active" : `In training: ${done}/${milestones.length} milestones`}</span></div>
+      <p className="muted">The expert who creates and trains a digital engineer is paid for it: <b>{SHARE * 100}% of the current salary of the equivalent human role</b>, for the digital engineer they trained, once it reaches full operation. Knowledge transfer becomes an income, not a loss.</p>
+      <div className="two">
+        <div>
+          <div className="expert"><span className="avatar">{expert.name[0]}</span><div><b>{expert.name}</b> · trainer<div className="muted small">Digital engineer: ETCH-07 · equivalent role: {expert.role}</div></div></div>
+          <label className="small muted" style={{ display: "block", marginTop: 12 }}>Current salary of the equivalent role (USD / year, placeholder)
+            <input type="number" min={0} step={1000} value={salary} onChange={(e) => setSalary(Math.max(0, Number(e.target.value)))} style={{ display: "block", marginTop: 4 }} />
+          </label>
+          <div className="sim-grid" style={{ marginTop: 12 }}>
+            <div><div className="muted small">Incentive ({SHARE * 100}%)</div><div className={`big ${full ? "ok" : ""}`}>{money(yearly)}<small> / year</small></div></div>
+            <div><div className="muted small">Per month</div><div className="big">{money(yearly / 12)}</div></div>
+          </div>
+          <p className="muted small">{full ? "Payable now: the digital engineer is in full operation." : "Accrues once every milestone is reached."} Draft model: amounts, payout period and the definition of “full operation” are placeholders to agree with each company.</p>
+        </div>
+        <div>
+          <h3>Training to full operation</h3>
+          {milestones.map(([label, isDone, detail]) => <div key={label} className={`note ${isDone ? "ok" : "warn"}`}>{isDone ? "✓" : "○"} {label} <span className="muted small">({detail})</span></div>)}
+        </div>
+      </div>
+    </section>
   );
 }

@@ -58,6 +58,7 @@ def view() -> dict:
                          "sensor_meta": {k: {"label": m[0], "source": m[1], "unit": m[2]} for k, m in fab.SENSORS.items()},
                          "anomaly": obs["yield_now"] < fab.TARGET_YIELD - 3},
             **v, "kb_version": key[2], "approval": state["approval"], "executed": state["executed"],
+            "criteria": [c["text"] for c in kb["criteria"]],
             "economics": {"horizon_h": fab.HORIZON_H, "wafers_per_h": fab.WAFERS_PER_H, "scrap_usd": fab.SCRAP_USD,
                           "lost_margin_usd": fab.LOST_MARGIN_USD},
         }

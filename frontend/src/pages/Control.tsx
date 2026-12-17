@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, money, pct, CAUSES, type Any } from "../api";
+import { AcmAssessment } from "../components/AcmAssessment";
+import "../acm.css";
 
 const QUESTIONS = [
   "Why did our production yield drop?",
@@ -111,32 +113,17 @@ export default function Control({ onChange }: { onChange: () => void }) {
         </div>
       </section>
 
-      <section className="card span2">
-        <h2>ACM: compare possible actions</h2>
+      <section className="card span2 flow-card">
         <div className="flow small">
           <span><b>① Dana proposes</b> {acm.options.length} of {acm.n_library} actions in the expert library</span>
           <span>→ <b>② ACM predicts</b> the consequences of each over the next {v.economics.horizon_h} h shift (copy of the estimated chamber state, expert consequence models, engineering constraints)</span>
           <span>→ <b>③ Decision optimization</b> selects: {acm.optimization}</span>
         </div>
-        <div className="two">
-          <div className="options">
-            {acm.options.map((o: Any) => (
-              <label key={o.action} className={`opt ${sel === o.action ? "on" : ""} ${o.status === "BLOCKED" ? "blocked" : ""}`}>
-                <input type="radio" name="opt" checked={sel === o.action} onChange={() => setSel(o.action)} />
-                <div className="grow">
-                  <div className="opt-title">{o.label} {o.recommended && <span className="badge ok">Recommended</span>} {o.status === "BLOCKED" && <span className="badge bad">Blocked</span>} {o.status === "NO MODEL" && <span className="badge grey">No model</span>}</div>
-                  <div className="muted small">Risk: {o.risk} · Downtime: {o.downtime_min} min{o.predicted ? ` · Loss ${money(o.predicted.total_loss)}` : ""}</div>
-                  <div className="tiny proposed">Dana: {o.proposed_because}</div>
-                </div>
-                <div className="opt-y">{o.predicted ? `${o.predicted.yield}%` : "?"}<small>yield</small></div>
-              </label>
-            ))}
-          </div>
-          <div>{opt && <Consequences o={opt} v={v} why={acm.why}
-            approve={() => load(api("/approve", { action: opt.action, plan_hash: opt.plan_hash }), "Recording approval…")}
-            execute={() => load(api("/execute", {}), "Executing in simulation and measuring…")} />}</div>
-        </div>
       </section>
+
+      <AcmAssessment v={v} sel={sel} setSel={setSel}
+        approve={() => opt && load(api("/approve", { action: opt.action, plan_hash: opt.plan_hash }), "Recording approval…")}
+        execute={() => load(api("/execute", {}), "Executing in simulation and measuring…")} />
 
       {v.executed && <Outcome x={v.executed} />}
 
@@ -181,33 +168,6 @@ function TempChart({ v }: { v: Any }) {
         <path d={path(a)} className="ln probe" /><path d={path(b)} className="ln ctrl" />
       </svg>
       <div className="legend small"><span><i className="sq probe" />Independent probe (FDC)</span><span><i className="sq ctrl" />Controller log (gaps = missing)</span><span className="muted">last 8 h, °C</span></div>
-    </div>
-  );
-}
-
-function Consequences({ o, v, why, approve, execute }: { o: Any; v: Any; why: string; approve: () => void; execute: () => void }) {
-  const ap = v.approval, done = v.executed;
-  if (!o.predicted) return <div className="sim"><b>{o.label}</b><p className="muted">{o.note}</p></div>;
-  const p = o.predicted;
-  return (
-    <div className="sim">
-      <div className="muted small">Simulated consequences of selected action</div>
-      <div className="sim-grid">
-        <div><div className="muted small">Predicted yield</div><div className="big ok">{p.yield}%</div><div className="muted small">range {o.yield_range[0]}–{o.yield_range[1]}%</div></div>
-        <div><div className="muted small">Estimated total loss</div><div className="big">{money(p.total_loss)}</div><div className="muted small">scrap {money(p.scrap_loss)} · downtime {money(p.downtime_loss)} · cost {money(p.action_cost)}</div></div>
-        <div><div className="muted small">Downtime</div><div className="big">{p.downtime_min} min</div></div>
-        <div><div className="muted small">Savings vs. no intervention</div><div className={`big ${o.savings_vs_continue >= 0 ? "ok" : "bad"}`}>{money(o.savings_vs_continue)}</div></div>
-      </div>
-      <div className="muted small">Risk {o.risk} · confidence {pct(o.confidence)} · model: {o.model_note}{o.learned?.n ? ` · learned ×${o.learned.factor} from ${o.learned.n} outcome(s)` : ""}</div>
-      {o.checks.map((c: Any) => <div key={c.id} className={`note ${c.result === "BLOCKED" ? "bad" : "warn"}`}>{c.result === "BLOCKED" ? "⛔" : "⚑"} {c.id}: {c.text} → {c.result}</div>)}
-      {o.recommended && <div className="note ok">★ {why}</div>}
-      {!ap && !done && <button className="primary" disabled={o.status === "BLOCKED"} onClick={approve}>{o.status === "BLOCKED" ? "Blocked by an engineering constraint" : "Approve selected action in simulation"}</button>}
-      {ap && !done && (
-        <div className="approval">
-          <div>✓ Approved by <b>{ap.approver}</b> at {ap.at}: <b>{ap.label}</b>. Plan <code>{ap.plan_hash}</code> (bound to this exact prediction and knowledge version).</div>
-          <button className="primary" onClick={execute}>Execute once in the simulated fab & measure</button>
-        </div>
-      )}
     </div>
   );
 }

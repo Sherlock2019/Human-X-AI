@@ -104,13 +104,28 @@ Measure & learn               predicted vs actual, expert criteria, calibration 
 1. **Control Center** loads incident INC-DEMO: yield 82.5%, completeness 91%, the anomaly badge.
 2. The Data Readiness Agent shows the gaps and the +3.7 °C disagreement between the probe and the controller.
 3. Dana diagnoses calibration drift and cites rules R-D1 and R-D2.
-4. ACM compares 8 actions. Unsafe ones are blocked, with the constraint that blocks them.
+4. ACM's **Consequence Assessment** (same layout as the ACM-V2 assessment page): goal and pre-check
+   (success criteria, intended benefits, possible negative effects, missing information), then
+   *Run simulation* → the ACM recommendation, predicted change across connected objects (graph + list),
+   the live 2D view (P1–Pn, replay), a side-by-side comparison of Dana's proposals, and one card per plan.
+   Unsafe plans are blocked, with the constraint that blocks them.
 5. You approve the recommended plan, then execute it once and see predicted vs actual, plus what was learned.
 6. Three live questions: *Why did yield drop? Can we trust the diagnosis? What if we continue?*
 7. **Knowledge Capture Studio**: fill in the sample interview, extract it, approve a few items, and watch
    the Control Center change. For example, the new constraint "never continue when probe and controller
    disagree by more than 3 °C" adds a block.
 8. **Evaluation**: 60 seeded incidents, three approaches, scores computed against the ground truth.
+
+### Human Incentives *(draft model)*
+
+The expert who creates and trains a digital engineer is paid for it: **70% of the current salary of the
+equivalent human role**, for the digital engineer they trained, once it reaches full operation. The
+Knowledge Capture Studio shows this section: the trainer, the equivalent role, an editable salary
+(placeholder $150,000/year → $105,000/year, $8,750/month), and the training milestones that define
+"full operation" in this demo: approved rules, constraints, consequence models and evaluation criteria,
+plus at least one outcome validated as predicted vs actual. Until every milestone is reached, the
+incentive shows as *in training*. No payment is made by the app. The amounts, the payout period and the
+definition of full operation are placeholders to agree with each company.
 
 ### Evaluation (computed, 60 seeded incidents, seeds 1000–1059)
 
@@ -176,6 +191,7 @@ pytest (16 tests). Built with Claude Code.
 | **Safety by construction** | Expert constraints block unsafe actions before approval (0 unsafe recommendations in the evaluation). |
 | **Trust under bad data** | Missing data is shown as unknown and lowers confidence. Conflicts are resolved with expert rules. |
 | **Expertise that stays** | Retiring experts' judgement becomes reviewable, versioned knowledge. |
+| **Experts are paid, not replaced** | Human Incentives *(draft)*: the trainer earns 70% of the equivalent role's salary once their digital engineer is in full operation. |
 | **Auditable** | Every conclusion cites a rule, every approval is bound to one plan hash, and every outcome is compared with the prediction. |
 | **Gets better** | Validated outcomes recalibrate the consequence models. |
 

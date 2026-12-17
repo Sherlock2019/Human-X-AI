@@ -127,7 +127,7 @@ def predict(action: dict, est: dict, features: dict, diagnosis: dict, kb: dict) 
         "predicted": econ, "yield_range": [round(lo, 1), round(hi, 1)], "worst_case_loss": econ_lo["total_loss"],
         "confidence": round(diagnosis["confidence"] * (0.9 if learned["n"] == 0 else 1.0), 2),
         "risk": risk, "checks": checks, "status": "BLOCKED" if blocked else "REVIEW" if checks else "OK",
-        "learned": learned, "model_note": models[action["id"]].get("note", ""),
+        "learned": learned, "model_note": models[action["id"]].get("note", ""), "effects": effects,
     }
 
 
