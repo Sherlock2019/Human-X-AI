@@ -107,6 +107,14 @@ if [ ! -f "$DANA/.ok" ]; then
   if VIRTUAL_ENV="$DANA" timeout 900 nice -n 10 "$UV" pip install -q "dana==0.6.0.3.post3" pypdf; then touch "$DANA/.ok"
   else echo "Dana install failed or timed out: this release runs the Python mirror"; fi
 fi
+# Dana imports OpenCV; on a server without libGL the GUI build fails: use the headless build instead
+if [ -f "$DANA/.ok" ] && ! "$DANA/bin/python" -c "import cv2" 2>/dev/null; then
+  echo "== OpenCV needs libGL here: switching Dana's venv to opencv-python-headless"
+  CV="$("$DANA/bin/python" -c "import importlib.metadata as m; print(m.version('opencv-python'))" 2>/dev/null || true)"
+  VIRTUAL_ENV="$DANA" "$UV" pip uninstall -q opencv-python || true
+  VIRTUAL_ENV="$DANA" nice -n 10 "$UV" pip install -q "opencv-python-headless${CV:+==$CV}"
+fi
+"$DANA/bin/python" -c "import dana" 2>/dev/null && echo "Dana runtime: importable" || echo "Dana runtime: NOT importable, Python mirror will be used"
 
 if [ ! -f "$UNIT" ]; then
   sudo tee "$UNIT" >/dev/null <<EOF
